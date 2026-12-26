@@ -2,8 +2,8 @@
 <h1 align="center">Baylet · 小泊</h1>
 <p align="center">A small file shelf at the edge of your Mac screen. Drop files in, switch windows, then drag them out together.</p>
 <p align="center">
-  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.4.0/Baylet-0.4.0-universal.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.4.0/Baylet-0.4.0-universal.zip">ZIP</a> ·
+  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.5.0/Baylet-0.5.0-universal.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.5.0/Baylet-0.5.0-universal.zip">ZIP</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
@@ -12,7 +12,7 @@
 ## Using Baylet
 
 1. Drag files or folders from Finder to the screen edge. Release when the glass bubble appears.
-2. Click the small arc to open the shelf. Press ⌘F to search or Space to preview a file.
+2. Click the arc to open the shelf. Click the same spot to close it. Press ⌘F to search or Space to preview a file.
 3. Drag a selection to another window or drag the shelf title to take everything at once.
 
 Baylet saves file references across launches. Clearing the shelf leaves the originals in place.

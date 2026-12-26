@@ -2,8 +2,8 @@
 <h1 align="center">Baylet · 小泊</h1>
 <p align="center">Mac 屏幕边缘的文件暂存区。把文件拖进来，换个窗口，再一起拖出去。</p>
 <p align="center">
-  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.4.0/Baylet-0.4.0-universal.dmg"><strong>下载 macOS 版</strong></a> ·
-  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.4.0/Baylet-0.4.0-universal.zip">ZIP</a> ·
+  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.5.0/Baylet-0.5.0-universal.dmg"><strong>下载 macOS 版</strong></a> ·
+  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.5.0/Baylet-0.5.0-universal.zip">ZIP</a> ·
   <a href="README.en.md">English</a>
 </p>
 
@@ -12,7 +12,7 @@
 ## 使用
 
 1. 从访达把文件或文件夹拖到屏幕边缘，玻璃球出现时松手。
-2. 点按边缘的小弧线展开暂存区。按 ⌘F 查找，按空格预览。
+2. 点一下边缘的小弧线展开，再点原处收起。按 ⌘F 查找，按空格预览。
 3. 把选中的文件拖到目标窗口，或拖动「暂存区」标题一次带走全部文件。
 
 Baylet 默认只记录文件位置。关闭应用后记录仍会保留，清空暂存区不会删除原件。

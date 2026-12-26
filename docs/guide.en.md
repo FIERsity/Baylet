@@ -4,13 +4,15 @@
 
 ## Screen edges
 
-Click the menu bar tray to open the shelf. Drag files or folders from Finder to the edge and release when the glass bubble appears. An empty shelf hides its edge handle. Hover over the arc for a count or click to expand it.
+Drag files or folders from Finder to the edge. The glass bubble follows the pointer along the edge. Release to add the files or drag away to cancel. An empty shelf hides its handle.
+
+Hover over the arc to see the file count. Click the arc or the menu bar tray to open the shelf. Click the same spot again to close it. Moving the pointer away keeps the shelf open. Click outside or press Esc to dismiss it.
 
 ## Settings
 
 <img src="design/settings.png" width="462" alt="Dock position, shelf preferences and general settings">
 
-Right-click the tray or click the ellipsis in the shelf, then choose **设置**. The default is the lower right. Select **左侧** for left, **右侧** for right or **两侧** for both. The two handles open the same shelf. With both enabled, the shortcut and menu bar prefer the nearest handle on the current display. Baylet avoids shared display boundaries, hot corners and a side Dock.
+Right-click the tray or click the ellipsis in the shelf, then choose **设置**. The default is the lower right. Select **左侧** for left, **右侧** for right or **两侧** for both. Click the opposite handle to move the shelf there with your selection intact. With both enabled, the shortcut and menu bar prefer the nearest handle on the current display. Baylet avoids shared display boundaries, hot corners and a side Dock.
 
 Choose a height and a list or grid view. Optionally enable launch at login, the global shortcut or removal after a successful transfer. The last option removes references only when a recipient reports a copy. The receipt cannot confirm completion of a later upload.
 
