@@ -79,7 +79,6 @@ enum Files {
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         return (urls as? [URL] ?? []).filter(\.isFileURL)
     }
-
 }
 
 /// Only negotiate a copy for Finder-style file URLs. Never ask a source to delete its file.
@@ -94,6 +93,8 @@ class DropSurface: FlippedView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var activeSequence: Int?
+
     private func operation(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard sender.draggingSource == nil,
               sender.draggingSourceOperationMask.contains(.copy),
@@ -101,17 +102,33 @@ class DropSurface: FlippedView {
         return .copy
     }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let result = operation(sender)
-        if result == .copy { enter?(NSEvent.mouseLocation) }
-        return result
+    private func clear(_ sequence: Int?) {
+        guard activeSequence != nil, sequence == nil || activeSequence == sequence else { return }
+        activeSequence = nil
+        leave?()
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { operation(sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { leave?() }
-    override func draggingEnded(_ sender: NSDraggingInfo) { leave?() }
+    private func negotiate(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let result = operation(sender)
+        guard result == .copy else {
+            clear(sender.draggingSequenceNumber)
+            return []
+        }
+        if activeSequence != sender.draggingSequenceNumber {
+            activeSequence = sender.draggingSequenceNumber
+            let point = sender.draggingDestinationWindow?.convertPoint(toScreen: sender.draggingLocation)
+            enter?(point ?? NSEvent.mouseLocation)
+        }
+        return .copy
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { negotiate(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { negotiate(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { clear(sender?.draggingSequenceNumber) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { clear(sender.draggingSequenceNumber) }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { operation(sender) == .copy }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { clear(sender.draggingSequenceNumber) }
         guard operation(sender) == .copy else { return false }
         return importFiles(sender.draggingPasteboard)
     }

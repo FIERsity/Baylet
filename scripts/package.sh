@@ -2,9 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=26.0
-swift build -c release
-bin="$(swift build -c release --show-bin-path)"
-stage="$(mktemp -d "$PWD/.build/package.XXXXXXXX")"
+build_dir="${BAYLET_BUILD_DIR:-$PWD/.build}"
+swift build --scratch-path "$build_dir" -c release
+bin="$(swift build --scratch-path "$build_dir" -c release --show-bin-path)"
+stage="$(mktemp -d "$build_dir/package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Baylet.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/Baylet.iconset" dist

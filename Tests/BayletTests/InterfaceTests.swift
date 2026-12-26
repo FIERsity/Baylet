@@ -151,4 +151,88 @@ final class InterfaceTests: XCTestCase {
         }
         XCTAssertEqual(index.entries.count, 6)
     }
+
+    @MainActor func testExportCancellationAndTransferAcknowledgeOnce() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = try Shelf(directory: dir)
+        try shelf.add(urls)
+        let panel = ShelfPanel()
+        defer { panel.dismiss() }
+        panel.alphaValue = 0
+        panel.present(shelf.entries, on: screen, at: screen.frame.midY, edge: .left)
+        let sent = Set(shelf.entries.prefix(2).map(\.id))
+        panel.focus(sent)
+        var acknowledgements = [Set<UUID>]()
+        panel.didCopy = { acknowledgements.append($0) }
+        panel.beginExport(sent)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.isExporting)
+        panel.finishExport([])
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.isExporting)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertTrue(acknowledgements.isEmpty)
+        XCTAssertEqual(panel.selectedIDs, sent)
+        panel.beginExport(sent)
+        panel.finishExport(.copy)
+        panel.finishExport(.copy)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(acknowledgements, [sent])
+        XCTAssertEqual(shelf.entries.count, 6)
+        XCTAssertTrue(urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @MainActor func testStackAllOrNothingAndRelink() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = try Shelf(directory: dir)
+        try shelf.add(urls)
+        let panel = ShelfPanel()
+        panel.alphaValue = 0
+        defer { panel.dismiss() }
+        panel.present(shelf.entries, on: screen, at: screen.frame.midY, edge: .right)
+        _ = panel.handle.accessibilityPerformPress()
+        XCTAssertEqual(panel.selectedURLs.count, 6)
+        XCTAssertEqual(ExportBatch(panel.selectedEntries)?.files.count, 6)
+        try FileManager.default.removeItem(at: urls[0])
+        XCTAssertNil(ExportBatch(panel.selectedEntries))
+        panel.focus([shelf.entries[0].id])
+        XCTAssertTrue(panel.itemMenu().items.contains { $0.title == "重新定位原件…" })
+        var repairID: UUID?
+        panel.repair = { repairID = $0.id }
+        panel.repairSelected()
+        XCTAssertEqual(repairID, shelf.entries[0].id)
+        panel.indicateMissing()
+        XCTAssertTrue(panel.handle.isHidden)
+    }
+
+    @MainActor func testModifierChangesAndCancelledTransfers() throws {
+        let (_, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let surface = DropSurface(frame: .zero)
+        let sender = SimulatedDrop()
+        defer { sender.draggingPasteboard.releaseGlobally() }
+        XCTAssertTrue(sender.draggingPasteboard.writeObjects([urls[0] as NSURL]))
+        var shown = 0, hidden = 0, total = 0
+        surface.enter = { _ in shown += 1 }
+        surface.leave = { hidden += 1 }
+        surface.receive = { files in total += files.count; return true }
+        XCTAssertEqual(surface.draggingEntered(sender), .copy)
+        XCTAssertEqual(surface.draggingUpdated(sender), .copy)
+        XCTAssertEqual(shown, 1)
+        sender.draggingSourceOperationMask = .move
+        XCTAssertEqual(surface.draggingUpdated(sender), [])
+        XCTAssertEqual(hidden, 1)
+        XCTAssertFalse(surface.prepareForDragOperation(sender))
+        XCTAssertFalse(surface.performDragOperation(sender))
+        XCTAssertEqual(total, 0)
+        sender.draggingSourceOperationMask = .copy
+        XCTAssertEqual(surface.draggingUpdated(sender), .copy)
+        XCTAssertEqual(shown, 2)
+        XCTAssertTrue(surface.performDragOperation(sender))
+        surface.draggingEnded(sender)
+        XCTAssertEqual(hidden, 2)
+        XCTAssertEqual(total, 1)
+    }
 }

@@ -28,13 +28,16 @@ final class EdgeShelf {
     let screen: NSScreen
     let edge: Edge
     let band: NSRect
+    let bands: [NSRect]
     private let surface = Grip(frame: .zero)
     private let glass = NSGlassEffectView()
     private let inside = FlippedView()
     private let number = caption("", size: 13, weight: .semibold)
     private let hint = NSVisualEffectView()
     private var entries: [Entry] = []
-    private var armed = false
+    private var activeBand: NSRect?
+    private var armed: Bool { activeBand != nil }
+    private var hovering = false
     private(set) var receiving = false
     private var restingY: CGFloat
     private var hidden = false
@@ -42,10 +45,11 @@ final class EdgeShelf {
     var clicked: (() -> Void)?
     var received: (([URL]) -> Bool)?
 
-    init(screen: NSScreen, edge: Edge, band: NSRect) {
+    init(screen: NSScreen, edge: Edge, band: NSRect, additional: [NSRect] = []) {
         self.screen = screen
         self.edge = edge
         self.band = band
+        bands = [band] + additional
         restingY = round(band.minY + band.height * 0.28)
         panel.level = .statusBar
         panel.contentView = surface
@@ -98,39 +102,43 @@ final class EdgeShelf {
         entries = items
         number.stringValue = items.count > 99 ? "99+" : String(items.count)
         surface.setAccessibilityLabel("打开暂存区，\(items.count) 项")
+        if hidden { receiving = false; activeBand = nil }
         if !receiving { layoutRest(hovered: false) }
     }
 
-    func arm() {
-        guard !armed, !hidden else { return }
-        armed = true
+    func arm(in area: NSRect? = nil) {
+        let next = area ?? band
+        guard activeBand != next, !receiving, !hidden else { return }
+        activeBand = next
         layoutRest(hovered: false)
     }
 
     func disarm() {
         guard armed || receiving else { return }
-        armed = false
+        activeBand = nil
         receiving = false
         layoutRest(hovered: false)
     }
 
     private func hover(_ inside: Bool) {
-        guard !hidden, !armed, !receiving, !entries.isEmpty else { return }
+        guard !hidden, !armed, !receiving, !entries.isEmpty, inside != hovering else { return }
         layoutRest(hovered: inside)
     }
 
     private func layoutRest(hovered: Bool) {
+        hovering = hovered
+        glass.layer?.removeAnimation(forKey: "edge")
         inside.subviews.forEach { $0.removeFromSuperview() }
         hint.isHidden = true
         number.isHidden = !hovered
-        glass.isHidden = entries.isEmpty
+        glass.isHidden = entries.isEmpty || (activeBand.map { !$0.contains(NSPoint(x: $0.midX, y: restingY)) } ?? false)
         if hidden || (entries.isEmpty && !armed) {
             panel.orderOut(nil)
             return
         }
         let w: CGFloat = hovered ? 34 : 11
         let x = edge == .right ? band.maxX - w : band.minX
-        let rect = armed ? band : NSRect(x: x, y: restingY - 28, width: w, height: 56)
+        let rect = activeBand ?? NSRect(x: x, y: restingY - 28, width: w, height: 56)
         panel.setFrame(rect, display: true)
         let diameter: CGFloat = 52
         let offset: CGFloat = hovered ? 34 : 10
@@ -145,10 +153,7 @@ final class EdgeShelf {
     func presentBall(at y: CGFloat) {
         guard !hidden, !receiving else { return }
         receiving = true
-        let h: CGFloat = 166, w: CGFloat = 150
-        let safeY = min(max(y, screen.frame.minY + 98), screen.frame.maxY - 98)
-        let x = edge == .right ? band.maxX - w : band.minX
-        let rect = NSRect(x: x, y: safeY - 98, width: w, height: h)
+        let rect = edge.bubble(in: screen.visibleFrame, band: activeBand ?? band, at: y)
         panel.setFrame(rect, display: true)
         panel.orderFrontRegardless()
         glass.isHidden = false

@@ -100,24 +100,29 @@ extension ShelfPanel: NSCollectionViewDataSource, NSCollectionViewDelegate {
 
     func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>,
                         with event: NSEvent) -> Bool {
-        !indexPaths.isEmpty && indexPaths.allSatisfy { entries[$0.item].resolve() != nil }
+        guard !indexPaths.isEmpty else { return false }
+        let items = indexPaths.compactMap { entries.indices.contains($0.item) ? entries[$0.item] : nil }
+        guard items.count == indexPaths.count, ExportBatch(items) != nil else {
+            indicateMissing()
+            return false
+        }
+        return true
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        entries[indexPath.item].resolve() as NSURL?
+        guard entries.indices.contains(indexPath.item) else { return nil }
+        return entries[indexPath.item].resolve() as NSURL?
     }
 
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
-        isExporting = true
+        let ids = indexPaths.compactMap { entries.indices.contains($0.item) ? entries[$0.item].id : nil }
         session.animatesToStartingPositionsOnCancelOrFail = true
-        alphaValue = 0.28
+        beginExport(Set(ids))
     }
 
     func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                         endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
-        isExporting = false
-        alphaValue = 1
-        if !operation.isEmpty { dismiss() }
+        finishExport(operation)
     }
 }

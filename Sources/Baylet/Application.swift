@@ -13,14 +13,22 @@ final class Application: NSObject, NSApplicationDelegate {
     private weak var current: EdgeShelf?
     private var pointerMonitor: Any?
     private var releaseWatch: Timer?
+    private var gesture: DragIntent?
+    private var dragBoard: NSPasteboard { NSPasteboard(name: .drag) }
     private var edge: Edge { defaults.string(forKey: "edge") == "left" ? .left : .right }
     private var usingDialogs = false
+    private var refreshTask: Task<Void, Never>?
+    private var removeAfterCopy: Bool { defaults.bool(forKey: "removeAfterCopy") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let dir = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
-            shelf = try Shelf(directory: dir.appendingPathComponent("Baylet", isDirectory: true))
+            // Each signed build uses its own support folder. Test bundles have
+            // a separate bundle name and never open the user's production shelf.
+            let bundleName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Baylet"
+            let folder = bundleName.hasPrefix("Baylet-QA-") ? (bundleName as NSString).lastPathComponent : "Baylet"
+            shelf = try Shelf(directory: dir.appendingPathComponent(folder, isDirectory: true))
         } catch {
             warn("无法打开暂存记录", "现有记录已保留。\n\(error.localizedDescription)")
             NSApp.terminate(nil)
@@ -38,8 +46,13 @@ final class Application: NSObject, NSApplicationDelegate {
         popover.didClose = { [weak self] in self?.syncEdges() }
         popover.showOptions = { [weak self] button in self?.options(button) }
         popover.choose = { [weak self] in self?.choose() }
-        popover.relayout = { [weak self] in self?.show(on: self?.current) }
+        popover.relayout = { [weak self] in self?.render() }
         popover.remove = { [weak self] ids in self?.remove(ids) }
+        popover.didCopy = { [weak self] ids in
+            if self?.removeAfterCopy == true { self?.remove(ids) }
+        }
+        popover.undoRemoval = { [weak self] in self?.undoLastRemoval() }
+        popover.repair = { [weak self] in self?.locate($0) }
         popover.drop.receive = { [weak self] urls in self?.add(urls) ?? false }
         shortcut.press = { [weak self] in self?.toggle() }
         if defaults.bool(forKey: "shortcut") { configureShortcut(true) }
@@ -57,6 +70,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        refreshTask?.cancel()
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
         releaseWatch?.invalidate()
         _ = shortcut.setEnabled(false)
@@ -75,8 +89,9 @@ final class Application: NSObject, NSApplicationDelegate {
         let screens = NSScreen.screens
         for screen in screens {
             let neighbors = screens.filter { $0 !== screen }.map(\.frame)
-            guard let band = edge.activationBand(screen: screen.frame, others: neighbors) else { continue }
-            let side = EdgeShelf(screen: screen, edge: edge, band: band)
+            let bands = edge.activationBands(screen: screen.frame, visible: screen.visibleFrame, others: neighbors)
+            guard let band = bands.first else { continue }
+            let side = EdgeShelf(screen: screen, edge: edge, band: band, additional: Array(bands.dropFirst()))
             side.clicked = { [weak self, weak side] in self?.show(on: side) }
             side.received = { [weak self] in self?.add($0) ?? false }
             edges.append(side)
@@ -96,36 +111,66 @@ final class Application: NSObject, NSApplicationDelegate {
     private func observePointer(_ event: NSEvent) {
         guard !popover.isExporting, !usingDialogs else { return }
         if event.type == .leftMouseUp { scheduleEnd(); return }
-        if event.type != .leftMouseDragged, popover.isVisible, !popover.showingPreview {
-            popover.dismiss()
+        let dragged = event.type == .leftMouseDragged
+        if !dragged, popover.isVisible, !popover.showingPreview { popover.dismiss() }
+        guard dragged || event.type == .leftMouseDown else { return }
+        if !dragged || releaseWatch?.isValid != true {
+            stopWatching()
+            gesture = DragIntent(start: NSEvent.mouseLocation, change: dragBoard.changeCount, alreadyDragging: dragged)
+            // The source can consume further mouse events. Follow the physical
+            // button only during this gesture, without keeping an idle poller.
+            let watch = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.followDrag() }
+            }
+            watch.tolerance = 0.004
+            releaseWatch = watch
+            RunLoop.main.add(watch, forMode: .common)
         }
-        guard event.type == .leftMouseDown || event.type == .leftMouseDragged else { return }
-        if let old = releaseWatch, !old.isValid { stopWatching() }
-        if event.type == .leftMouseDragged { edges.forEach { $0.arm() } }
-        guard releaseWatch == nil else { return }
-        // The small transparent strip is present only during a press. Finder owns
-        // the drag loop and sometimes consumes mouse-up, hence the temporary timer.
-        let watch = Timer(timeInterval: 0.075, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if NSEvent.pressedMouseButtons & 1 == 0 { self.scheduleEnd() }
-                else { self.edges.forEach { $0.arm() } }
+        if dragged { followDrag() }
+    }
+
+    private func followDrag() {
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { scheduleEnd(); return }
+        guard var intent = gesture else { return }
+        let location = NSEvent.mouseLocation
+        for side in edges where !side.receiving {
+            guard side.screen.frame.contains(location),
+                  let band = intent.approach(at: location, bands: side.bands) else {
+                side.disarm()
+                continue
+            }
+            let board = dragBoard
+            let evidence: DragIntent.Evidence
+            if board.changeCount == intent.initialChange || board.types?.isEmpty != false {
+                evidence = .unknown
+            } else {
+                evidence = board.availableType(from: [.fileURL]) == nil ? .unsupported : .files
+            }
+            if let area = intent.receiver(near: band, edge: edge, evidence: evidence) {
+                side.arm(in: area)
+            } else {
+                side.disarm()
             }
         }
-        releaseWatch = watch
-        RunLoop.main.add(watch, forMode: .common)
+        gesture = intent
     }
 
     private func scheduleEnd() {
-        guard let episode = releaseWatch else { return }
+        guard let episode = releaseWatch, episode.isValid else { return }
         episode.invalidate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        if !edges.contains(where: { $0.receiving }) {
+            stopWatching()
+            return
+        }
+        // Keep an accepted destination alive until AppKit has delivered the drop.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self, self.releaseWatch === episode else { return }
             self.stopWatching()
         }
     }
 
     private func stopWatching() {
+        gesture = nil
         releaseWatch?.invalidate()
         releaseWatch = nil
         edges.forEach { $0.disarm() }
@@ -146,20 +191,47 @@ final class Application: NSObject, NSApplicationDelegate {
         guard !usingDialogs, !popover.isExporting else { return }
         stopWatching()
         current = side ?? edges.first(where: { $0.screen.frame.contains(NSEvent.mouseLocation) }) ?? edges.first
+        render()
+        refreshInBackground()
+    }
+
+    private func refreshInBackground() {
+        refreshTask?.cancel()
+        let snapshot = shelf.entries
+        guard !snapshot.isEmpty else { return }
+        refreshTask = Task { [weak self] in
+            let refreshed = await Task.detached(priority: .utility) {
+                Shelf.refreshedEntries(snapshot)
+            }.value
+            guard !Task.isCancelled, let self, !self.popover.isExporting else { return }
+            do {
+                if try self.shelf.applyRefresh(refreshed, replacing: snapshot) {
+                    if self.popover.isVisible && !self.popover.showingPreview && !self.usingDialogs {
+                        self.render()
+                    } else {
+                        self.syncEdges()
+                    }
+                }
+            } catch { self.fail(error) }
+        }
+    }
+
+    private func render() {
         guard let screen = current?.screen ?? NSScreen.main else { return }
-        do { try shelf.refresh() } catch { fail(error); return }
         popover.present(shelf.entries, on: screen, at: current?.anchor ?? screen.visibleFrame.midY, edge: edge)
         syncEdges()
     }
 
     @discardableResult private func add(_ urls: [URL]) -> Bool {
         do {
-            try shelf.add(urls)
+            let inserted = try shelf.add(urls)
             syncEdges()
+            refreshInBackground()
             if popover.isVisible {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.popover.isVisible else { return }
-                    self.show(on: self.current)
+                    self.render()
+                    self.popover.focus(Set(inserted))
                 }
             }
             return true
@@ -168,9 +240,14 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func remove(_ ids: Set<UUID>) {
         do {
+            guard !ids.isEmpty else { return }
             try shelf.remove(ids)
-            if popover.isVisible { show(on: current) }
-            else { syncEdges() }
+            if popover.isVisible {
+                render()
+                popover.notify("已移除 " + String(ids.count) + " 项，⌘Z 撤销")
+            } else {
+                syncEdges()
+            }
         } catch { fail(error) }
     }
 
@@ -179,14 +256,53 @@ final class Application: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
         menu.action(popover.isVisible ? "收起暂存区" : "打开暂存区", self, #selector(toggle), symbol: "tray")
         menu.action("添加文件或文件夹…", self, #selector(choose), symbol: "plus")
+        if shelf.canUndoRemoval {
+            menu.action("撤销上次移除", self, #selector(undoLastRemoval), symbol: "arrow.uturn.backward")
+        }
         menu.action("清空暂存区…", self, #selector(clearShelf), symbol: "minus.circle", enabled: !shelf.entries.isEmpty)
         menu.addItem(.separator())
+        menu.action("拖出成功后移除记录", self, #selector(toggleRemoveAfterCopy), checked: removeAfterCopy)
         menu.action("停靠在左侧", self, #selector(changeEdge), checked: edge == .left)
         menu.action("快捷键  ⌃⌥B", self, #selector(toggleShortcut), checked: defaults.bool(forKey: "shortcut"))
         menu.action("登录时启动", self, #selector(toggleLogin), checked: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         menu.action("退出 Baylet", self, #selector(quit), symbol: "power")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY : 0), in: button)
+    }
+
+    @objc private func toggleRemoveAfterCopy() {
+        defaults.set(!removeAfterCopy, forKey: "removeAfterCopy")
+    }
+
+    @objc private func undoLastRemoval() {
+        guard shelf.canUndoRemoval, !popover.isExporting else { return }
+        do {
+            let ids = try shelf.undoRemoval()
+            show(on: current)
+            popover.focus(ids)
+            popover.notify("已恢复 " + String(ids.count) + " 项")
+        } catch { fail(error) }
+    }
+
+    private func locate(_ entry: Entry) {
+        guard !usingDialogs, !popover.isExporting else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "重新定位"
+        panel.message = "请选择要关联到「" + entry.lastURL.lastPathComponent + "」的原件。"
+        panel.level = .modalPanel
+        usingDialogs = true
+        let accepted = panel.runModal() == .OK
+        usingDialogs = false
+        guard accepted, let url = panel.url else { return }
+        do {
+            try shelf.relink(entry.id, to: url)
+            show(on: current)
+            popover.focus([entry.id])
+            popover.notify("已重新定位原件")
+        } catch { fail(error) }
     }
 
     @objc private func clearShelf() {

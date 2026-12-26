@@ -22,7 +22,9 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
     let flow = NSCollectionViewFlowLayout()
     private let bodyView = FlippedView()
     private let scroll = NSScrollView()
-    private let count = caption("", size: 14, weight: .medium, color: .secondaryLabelColor)
+    let handle = StackHandle(frame: NSRect(x: 10, y: 10, width: 130, height: 33))
+    private let feedback = caption("", size: 12, weight: .medium)
+    private var feedbackTimer: Timer?
     private let modes = NSSegmentedControl()
     private let empty = FlippedView()
     private var previewURLs: [URL] = []
@@ -30,7 +32,12 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
     private weak var previewWindow: QLPreviewPanel?
     private(set) var entries: [Entry] = []
     var isGrid = UserDefaults.standard.bool(forKey: "grid")
-    var isExporting = false
+    private var outgoing: Set<UUID> = []
+    private var initialOpacity: CGFloat = 1
+    var isExporting: Bool { !outgoing.isEmpty }
+    var didCopy: ((Set<UUID>) -> Void)?
+    var undoRemoval: (() -> Void)?
+    var repair: ((Entry) -> Void)?
     var didClose: (() -> Void)?
     var remove: ((Set<UUID>) -> Void)?
     var showOptions: ((NSView) -> Void)?
@@ -48,11 +55,12 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
         glass.style = .regular
         glass.cornerRadius = 24
         glass.contentView = bodyView
-        let title = caption("暂存区", size: 16, weight: .semibold)
-        title.frame = NSRect(x: 18, y: 16, width: 54, height: 23)
-        count.frame = NSRect(x: 73, y: 17, width: 55, height: 22)
-        bodyView.addSubview(title)
-        bodyView.addSubview(count)
+        handle.owner = self
+        bodyView.addSubview(handle)
+        feedback.frame = NSRect(x: 16, y: 16, width: 159, height: 20)
+        feedback.isHidden = true
+        feedback.textColor = .secondaryLabelColor
+        bodyView.addSubview(feedback)
         modes.segmentCount = 2
         modes.trackingMode = .selectOne
         modes.segmentStyle = .automatic
@@ -114,9 +122,11 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
     }
 
     func present(_ records: [Entry], on screen: NSScreen, at y: CGFloat, edge: Edge) {
+        guard !isExporting else { return }
+        closeTimer?.invalidate()
         let selected = selectedIDs
         entries = records
-        count.stringValue = "\(records.count)"
+        handle.update(count: records.count)
         modes.selectedSegment = isGrid ? 1 : 0
         let rows = isGrid ? (records.count + 2) / 3 : records.count
         let cellHeight: CGFloat = isGrid ? 87 : 38
@@ -136,7 +146,11 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
         flow.invalidateLayout()
         fileList.selectionIndexPaths = Set(entries.indices.filter { selected.contains(entries[$0].id) }
             .map { IndexPath(item: $0, section: 0) })
-        if !isVisible { fileList.scroll(.zero) }
+        if !fileList.selectionIndexPaths.isEmpty, let focus = fileList.selectionIndexPaths.sorted().first {
+            fileList.scrollToItems(at: [focus], scrollPosition: .nearestVerticalEdge)
+        } else if !isVisible {
+            fileList.scroll(.zero)
+        }
         makeKeyAndOrderFront(nil)
         if !entries.isEmpty { makeFirstResponder(fileList) }
     }
@@ -150,8 +164,11 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
     @objc private func menuFromButton(_ sender: NSButton) { showOptions?(sender) }
     @objc private func pickFiles() { choose?() }
 
-    @objc private func switchMode() {
-        isGrid = modes.selectedSegment == 1
+    @objc private func switchMode() { setGrid(modes.selectedSegment == 1) }
+
+    private func setGrid(_ value: Bool) {
+        guard isGrid != value, !isExporting else { return }
+        isGrid = value
         UserDefaults.standard.set(isGrid, forKey: "grid")
         relayout?()
     }
@@ -159,21 +176,100 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
     func itemMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let canOpen = !selectedURLs.isEmpty
+        let canOpen = !selectedEntries.isEmpty && selectedURLs.count == selectedEntries.count
         menu.action("打开", self, #selector(openSelected), symbol: "arrow.up.forward.app", enabled: canOpen)
         menu.action("快速查看", self, #selector(preview), symbol: "eye", enabled: canOpen)
         menu.action("在访达中显示", self, #selector(reveal), symbol: "folder", enabled: canOpen)
+        if !canOpen && selectedEntries.count == 1 {
+            menu.action("重新定位原件…", self, #selector(repairSelected), symbol: "link")
+        }
         menu.addItem(.separator())
         menu.action("从暂存区移除", self, #selector(removeSelected), symbol: "minus.circle")
         return menu
     }
 
-    @objc func removeSelected() { remove?(selectedIDs) }
-    @objc func reveal() { NSWorkspace.shared.activateFileViewerSelecting(selectedURLs) }
-    @objc func openSelected() { for url in selectedURLs { NSWorkspace.shared.open(url) } }
+    @objc func repairSelected() {
+        if let entry = selectedEntries.first { repair?(entry) }
+    }
+
+    func focus(_ ids: Set<UUID>) {
+        let indices = entries.indices.filter { ids.contains(entries[$0].id) }
+        fileList.selectionIndexPaths = Set(indices.map { IndexPath(item: $0, section: 0) })
+        if let first = indices.first {
+            fileList.scrollToItems(at: [IndexPath(item: first, section: 0)], scrollPosition: .nearestVerticalEdge)
+        }
+    }
+
+    func selectAllFiles() {
+        guard !entries.isEmpty else { return }
+        makeFirstResponder(fileList)
+        fileList.selectionIndexPaths = Set(entries.indices.map { IndexPath(item: $0, section: 0) })
+    }
+
+    func beginExport(_ ids: Set<UUID>) {
+        guard !ids.isEmpty, !isExporting else { return }
+        closeTimer?.invalidate()
+        initialOpacity = alphaValue
+        outgoing = ids
+        ignoresMouseEvents = true
+        alphaValue = initialOpacity * 0.16
+    }
+
+    func finishExport(_ operation: NSDragOperation) {
+        guard isExporting else { return }
+        let sent = outgoing
+        outgoing = []
+        alphaValue = initialOpacity
+        ignoresMouseEvents = false
+        if operation == .copy {
+            dismiss()
+            didCopy?(sent)
+        } else if !operation.isEmpty {
+            dismiss()
+        }
+    }
+
+    func indicateMissing() {
+        notify("原件不可用，右键重新定位")
+    }
+
+    func notify(_ message: String) {
+        feedbackTimer?.invalidate()
+        feedback.stringValue = message
+        handle.isHidden = true
+        feedback.isHidden = false
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        feedbackTimer = Timer.scheduledTimer(withTimeInterval: 2.4, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hideFeedback() }
+        }
+    }
+
+    private func hideFeedback() {
+        feedbackTimer?.invalidate()
+        feedback.isHidden = true
+        handle.isHidden = false
+    }
+
+    @objc func removeSelected() {
+        guard !isExporting, !selectedIDs.isEmpty else { return }
+        remove?(selectedIDs)
+    }
+    @objc func reveal() {
+        guard !selectedEntries.isEmpty else { return }
+        guard let urls = ExportBatch(selectedEntries)?.files else { indicateMissing(); return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+    @objc func openSelected() {
+        guard !selectedEntries.isEmpty else { return }
+        guard let urls = ExportBatch(selectedEntries)?.files else { indicateMissing(); return }
+        for url in urls { NSWorkspace.shared.open(url) }
+    }
 
     @objc func preview() {
-        previewURLs = selectedURLs
+        guard !selectedEntries.isEmpty else { return }
+        guard let urls = ExportBatch(selectedEntries)?.files else { indicateMissing(); return }
+        previewURLs = urls
         guard !previewURLs.isEmpty, let panel = QLPreviewPanel.shared() else { return }
         if panel.isVisible { panel.orderOut(nil); return }
         panel.makeKeyAndOrderFront(nil)
@@ -195,9 +291,14 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
 
     override func cancelOperation(_ sender: Any?) { dismiss() }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isExporting else { return false }
+        if event.keyCode == 53 { dismiss(); return true }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch event.charactersIgnoringModifiers {
-            case "a": fileList.selectAll(nil); return true
+            case "a": selectAllFiles(); return true
+            case "1": setGrid(true); return true
+            case "2": setGrid(false); return true
+            case "z": undoRemoval?(); return true
             case "r": reveal(); return true
             case "w": dismiss(); return true
             default: break
@@ -224,8 +325,11 @@ final class ShelfPanel: FloatingPanel, QLPreviewPanelDataSource {
     }
 
     func dismiss() {
+        guard !isExporting else { return }
         closeTimer?.invalidate()
+        hideFeedback()
         previewWindow?.orderOut(nil)
+        previewURLs.removeAll()
         orderOut(nil)
         didClose?()
     }
