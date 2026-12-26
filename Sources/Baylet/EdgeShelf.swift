@@ -1,0 +1,192 @@
+import AppKit
+import ShelfCore
+
+private final class Grip: DropSurface {
+    var hover: ((Bool) -> Void)?
+    var click: (() -> Void)?
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let next = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(next)
+        tracking = next
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(point) ? self : nil }
+    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    override func mouseExited(with event: NSEvent) { hover?(false) }
+    override func mouseDown(with event: NSEvent) { click?() }
+    override func accessibilityPerformPress() -> Bool { click?(); return true }
+}
+
+/// The registered destination stays alive as the small edge band becomes a drop target.
+@MainActor
+final class EdgeShelf {
+    let panel = FloatingPanel()
+    let screen: NSScreen
+    let edge: Edge
+    let band: NSRect
+    private let surface = Grip(frame: .zero)
+    private let glass = NSGlassEffectView()
+    private let inside = FlippedView()
+    private let number = caption("", size: 13, weight: .semibold)
+    private let hint = NSVisualEffectView()
+    private var entries: [Entry] = []
+    private var armed = false
+    private(set) var receiving = false
+    private var restingY: CGFloat
+    private var hidden = false
+    var anchor: CGFloat { restingY }
+    var clicked: (() -> Void)?
+    var received: (([URL]) -> Bool)?
+
+    init(screen: NSScreen, edge: Edge, band: NSRect) {
+        self.screen = screen
+        self.edge = edge
+        self.band = band
+        restingY = round(band.minY + band.height * 0.28)
+        panel.level = .statusBar
+        panel.contentView = surface
+        surface.wantsLayer = true
+        surface.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.001).cgColor
+        surface.addSubview(glass)
+        glass.style = .clear
+        glass.contentView = inside
+        number.alignment = .center
+        number.textColor = .white
+        number.shadow = textShadow()
+        surface.addSubview(number)
+        let label = caption("松开以暂存", size: 12, weight: .medium)
+        label.frame = NSRect(x: 4, y: 3, width: 78, height: 18)
+        label.alignment = .center
+        hint.material = .hudWindow
+        hint.state = .active
+        hint.wantsLayer = true
+        hint.layer?.cornerRadius = 12
+        hint.layer?.masksToBounds = true
+        hint.addSubview(label)
+        surface.addSubview(hint)
+        surface.setAccessibilityElement(true)
+        surface.setAccessibilityRole(.button)
+        surface.click = { [weak self] in
+            guard let self, !self.armed, !self.receiving else { return }
+            self.clicked?()
+        }
+        surface.hover = { [weak self] in self?.hover($0) }
+        surface.enter = { [weak self] in self?.presentBall(at: $0.y) }
+        surface.leave = { [weak self] in self?.endDrop() }
+        surface.receive = { [weak self] urls in
+            guard let self else { return false }
+            let ok = self.received?(urls) ?? false
+            self.disarm()
+            return ok
+        }
+    }
+
+    private func textShadow() -> NSShadow {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.7)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = .zero
+        return shadow
+    }
+
+    func update(_ items: [Entry], hidden: Bool) {
+        self.hidden = hidden
+        entries = items
+        number.stringValue = items.count > 99 ? "99+" : String(items.count)
+        surface.setAccessibilityLabel("打开暂存区，\(items.count) 项")
+        if !receiving { layoutRest(hovered: false) }
+    }
+
+    func arm() {
+        guard !armed, !hidden else { return }
+        armed = true
+        layoutRest(hovered: false)
+    }
+
+    func disarm() {
+        guard armed || receiving else { return }
+        armed = false
+        receiving = false
+        layoutRest(hovered: false)
+    }
+
+    private func hover(_ inside: Bool) {
+        guard !hidden, !armed, !receiving, !entries.isEmpty else { return }
+        layoutRest(hovered: inside)
+    }
+
+    private func layoutRest(hovered: Bool) {
+        inside.subviews.forEach { $0.removeFromSuperview() }
+        hint.isHidden = true
+        number.isHidden = !hovered
+        glass.isHidden = entries.isEmpty
+        if hidden || (entries.isEmpty && !armed) {
+            panel.orderOut(nil)
+            return
+        }
+        let w: CGFloat = hovered ? 34 : 11
+        let x = edge == .right ? band.maxX - w : band.minX
+        let rect = armed ? band : NSRect(x: x, y: restingY - 28, width: w, height: 56)
+        panel.setFrame(rect, display: true)
+        let diameter: CGFloat = 52
+        let offset: CGFloat = hovered ? 34 : 10
+        let origin = edge == .right ? rect.width - offset : offset - diameter
+        let y = rect.maxY - restingY
+        glass.cornerRadius = diameter / 2
+        glass.frame = NSRect(x: origin, y: y - diameter/2, width: diameter, height: diameter)
+        number.frame = NSRect(x: edge == .right ? w - 30 : 0, y: y - 9, width: 30, height: 18)
+        panel.orderFrontRegardless()
+    }
+
+    func presentBall(at y: CGFloat) {
+        guard !hidden, !receiving else { return }
+        receiving = true
+        let h: CGFloat = 166, w: CGFloat = 150
+        let safeY = min(max(y, screen.frame.minY + 98), screen.frame.maxY - 98)
+        let x = edge == .right ? band.maxX - w : band.minX
+        let rect = NSRect(x: x, y: safeY - 98, width: w, height: h)
+        panel.setFrame(rect, display: true)
+        panel.orderFrontRegardless()
+        glass.isHidden = false
+        number.isHidden = true
+        glass.cornerRadius = 62
+        let frame = NSRect(x: edge == .right ? 16 : 10, y: 6, width: 124, height: 124)
+        glass.frame = frame
+        inside.subviews.forEach { $0.removeFromSuperview() }
+        let urls = entries.prefix(3).compactMap { $0.resolve() }
+        if urls.isEmpty {
+            let mark = NSImageView(image: symbol("tray.and.arrow.down", "加入暂存区"))
+            mark.symbolConfiguration = .init(pointSize: 35, weight: .medium)
+            mark.frame = NSRect(x: 32, y: 32, width: 60, height: 60)
+            inside.addSubview(mark)
+        } else {
+            for (i,url) in urls.enumerated().reversed() {
+                let icon = FileIcon(url: url, side: 67)
+                icon.frame.origin = NSPoint(x: 18 + i * 11, y: 36 - i * 9)
+                icon.frameCenterRotation = CGFloat(6 - 10 * i)
+                inside.addSubview(icon)
+            }
+        }
+        hint.frame = NSRect(x: frame.midX - 43, y: 136, width: 86, height: 24)
+        hint.isHidden = false
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        // One short entrance. The hit target itself is full size throughout.
+        glass.wantsLayer = true
+        let reveal = CABasicAnimation(keyPath: "transform.translation.x")
+        reveal.fromValue = edge == .right ? 46 : -46
+        reveal.toValue = 0
+        reveal.duration = 0.16
+        reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        glass.layer?.add(reveal, forKey: "edge")
+    }
+
+    private func endDrop() {
+        guard receiving else { return }
+        receiving = false
+        layoutRest(hovered: false)
+    }
+}
