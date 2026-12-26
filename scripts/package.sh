@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=26.0
 build_dir="${BAYLET_BUILD_DIR:-$PWD/.build}"
-swift build --scratch-path "$build_dir" -c release
+swift build --scratch-path "$build_dir" -c release --product Baylet
 bin="$(swift build --scratch-path "$build_dir" -c release --show-bin-path)"
 stage="$(mktemp -d "$build_dir/package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT

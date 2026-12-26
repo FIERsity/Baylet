@@ -13,30 +13,42 @@ final class ShelfCell: NSCollectionViewItem {
         view.layer?.cornerCurve = .continuous
     }
 
-    func configure(_ entry: Entry, grid: Bool, size: NSSize) {
+    func configure(_ entry: Entry, folder: String?, grid: Bool, size: NSSize) {
         view.subviews.forEach { $0.removeFromSuperview() }
         let url = entry.resolve()
         available = url != nil
         let name = (url ?? entry.lastURL).lastPathComponent
-        let image = FileIcon(url: url, side: grid ? 54 : 26)
+        let detailText = Self.detail(url)
+        let subline = grid && !available ? "原件不可用" : folder
+        let iconSide: CGFloat = grid ? (subline == nil ? 54 : 43) : 26
+        let image = FileIcon(url: url, side: iconSide)
         let title = caption(name, size: grid ? 11.5 : 13, weight: .medium)
-        let detail = caption(Self.detail(url), size: 11.5, color: .secondaryLabelColor)
-        labels = [title, detail]
+        labels = [title]
         if grid {
-            image.frame.origin = NSPoint(x: (size.width - 54)/2, y: 6)
-            title.frame = NSRect(x: 3, y: 63, width: size.width - 6, height: 16)
+            image.frame.origin = NSPoint(x: (size.width - iconSide)/2, y: 5)
+            title.frame = NSRect(x: 3, y: subline == nil ? 63 : 49, width: size.width - 6, height: 16)
             title.alignment = .center
         } else {
             image.frame.origin = NSPoint(x: 8, y: 6)
-            title.frame = NSRect(x: 43, y: 10, width: size.width - 124, height: 19)
+            title.frame = NSRect(x: 43, y: subline == nil ? 10 : 2, width: size.width - 124, height: 19)
+            let detail = caption(detailText, size: 11.5, color: .secondaryLabelColor)
             detail.frame = NSRect(x: size.width - 79, y: 11, width: 70, height: 17)
             detail.alignment = .right
+            labels.append(detail)
             view.addSubview(detail)
+        }
+        if let subline {
+            let hint = caption(subline, size: grid ? 10.5 : 11, color: .secondaryLabelColor)
+            hint.frame = grid ? NSRect(x: 3, y: 65, width: size.width - 6, height: 15)
+                              : NSRect(x: 43, y: 20, width: size.width - 124, height: 15)
+            hint.alignment = grid ? .center : .natural
+            labels.append(hint)
+            view.addSubview(hint)
         }
         view.addSubview(image)
         view.addSubview(title)
         view.toolTip = (url ?? entry.lastURL).path + (available ? "" : "（原件不可用）")
-        view.setAccessibilityLabel(name + " " + detail.stringValue)
+        view.setAccessibilityLabel([name, folder, detailText].compactMap { $0 }.joined(separator: "，"))
         drawSelection()
     }
 
@@ -94,7 +106,8 @@ extension ShelfPanel: NSCollectionViewDataSource, NSCollectionViewDelegate {
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let cell = collectionView.makeItem(withIdentifier: ShelfCell.reuse, for: indexPath) as! ShelfCell
-        cell.configure(entries[indexPath.item], grid: isGrid, size: flow.itemSize)
+        let entry = entries[indexPath.item]
+        cell.configure(entry, folder: folderHints[entry.id], grid: isGrid, size: flow.itemSize)
         return cell
     }
 

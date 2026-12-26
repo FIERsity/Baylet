@@ -17,6 +17,8 @@ final class Application: NSObject, NSApplicationDelegate {
     private var dragBoard: NSPasteboard { NSPasteboard(name: .drag) }
     private var edge: Edge { defaults.string(forKey: "edge") == "left" ? .left : .right }
     private var usingDialogs = false
+    private var copyActivity: CopyActivity?
+    private var quittingAfterCopy = false
     private var refreshTask: Task<Void, Never>?
     private var removeAfterCopy: Bool { defaults.bool(forKey: "removeAfterCopy") }
 
@@ -53,6 +55,7 @@ final class Application: NSObject, NSApplicationDelegate {
         }
         popover.undoRemoval = { [weak self] in self?.undoLastRemoval() }
         popover.repair = { [weak self] in self?.locate($0) }
+        popover.keepCopy = { [weak self] in self?.chooseCopyFolder($0) }
         popover.drop.receive = { [weak self] urls in self?.add(urls) ?? false }
         shortcut.press = { [weak self] in self?.toggle() }
         if defaults.bool(forKey: "shortcut") { configureShortcut(true) }
@@ -67,6 +70,13 @@ final class Application: NSObject, NSApplicationDelegate {
             show(on: nil)
             defaults.set(true, forKey: "welcomed")
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let copyActivity else { return .terminateNow }
+        quittingAfterCopy = true
+        copyActivity.cancel()
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -230,6 +240,7 @@ final class Application: NSObject, NSApplicationDelegate {
             if popover.isVisible {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.popover.isVisible else { return }
+                    self.popover.finishSearch()
                     self.render()
                     self.popover.focus(Set(inserted))
                 }
@@ -256,6 +267,8 @@ final class Application: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
         menu.action(popover.isVisible ? "收起暂存区" : "打开暂存区", self, #selector(toggle), symbol: "tray")
         menu.action("添加文件或文件夹…", self, #selector(choose), symbol: "plus")
+        menu.action("查找暂存项目…", self, #selector(find), symbol: "magnifyingglass",
+                    enabled: !shelf.entries.isEmpty).keyEquivalent = "f"
         if shelf.canUndoRemoval {
             menu.action("撤销上次移除", self, #selector(undoLastRemoval), symbol: "arrow.uturn.backward")
         }
@@ -270,6 +283,12 @@ final class Application: NSObject, NSApplicationDelegate {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY : 0), in: button)
     }
 
+    @objc private func find() {
+        guard !usingDialogs, !popover.isExporting else { return }
+        if !popover.isVisible { show(on: nil) }
+        popover.showSearch()
+    }
+
     @objc private func toggleRemoveAfterCopy() {
         defaults.set(!removeAfterCopy, forKey: "removeAfterCopy")
     }
@@ -278,6 +297,7 @@ final class Application: NSObject, NSApplicationDelegate {
         guard shelf.canUndoRemoval, !popover.isExporting else { return }
         do {
             let ids = try shelf.undoRemoval()
+            popover.finishSearch()
             show(on: current)
             popover.focus(ids)
             popover.notify("已恢复 " + String(ids.count) + " 项")
@@ -299,10 +319,70 @@ final class Application: NSObject, NSApplicationDelegate {
         guard accepted, let url = panel.url else { return }
         do {
             try shelf.relink(entry.id, to: url)
+            popover.finishSearch()
             show(on: current)
             popover.focus([entry.id])
             popover.notify("已重新定位原件")
         } catch { fail(error) }
+    }
+
+    private func chooseCopyFolder(_ entry: Entry) {
+        guard !usingDialogs, !popover.isExporting else { return }
+        if let copyActivity { copyActivity.present(); return }
+        guard let source = entry.resolve(), IndependentCopy.supports(source) else {
+            popover.indicateMissing()
+            return
+        }
+        let chooser = NSOpenPanel()
+        chooser.canChooseFiles = false
+        chooser.canChooseDirectories = true
+        chooser.canCreateDirectories = true
+        chooser.allowsMultipleSelection = false
+        chooser.message = "选择文件夹保存「" + source.lastPathComponent + "」的副本。暂存区将改用副本，移除记录不会删除它。"
+        chooser.prompt = "保留副本"
+        chooser.level = .modalPanel
+        usingDialogs = true
+        let response = chooser.runModal()
+        usingDialogs = false
+        guard response == .OK, let directory = chooser.url else { return }
+        let activity = CopyActivity(source: source, directory: directory)
+        copyActivity = activity
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.copyActivity = nil
+                if self.quittingAfterCopy { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+            do {
+                let copy = try await activity.run()
+                self.connectCopy(copy, source: source, id: entry.id)
+            } catch is CancellationError {
+                if self.popover.isVisible { self.popover.notify("已取消复制") }
+            } catch {
+                if !self.quittingAfterCopy { self.fail(error) }
+            }
+        }
+    }
+
+    private func connectCopy(_ copy: URL, source: URL, id: UUID) {
+        do {
+            guard try shelf.adoptCopy(id, from: source, at: copy) else {
+                if !quittingAfterCopy { warn("副本已保存", "原暂存记录已更改。副本留在以下位置。\n" + copy.path) }
+                return
+            }
+            if popover.isVisible, !popover.isExporting, !popover.showingPreview, !usingDialogs, !quittingAfterCopy {
+                popover.finishSearch()
+                render()
+                popover.focus([id])
+                popover.notify("已保留独立副本")
+            } else {
+                syncEdges()
+            }
+        } catch {
+            if !quittingAfterCopy {
+                warn("副本已保存，暂存记录未更新", copy.path + "\n" + error.localizedDescription)
+            }
+        }
     }
 
     @objc private func clearShelf() {

@@ -21,6 +21,35 @@ private final class Grip: DropSurface {
     override func accessibilityPerformPress() -> Bool { click?(); return true }
 }
 
+/// A very thin highlight keeps the clear glass legible on a nearly flat desktop.
+/// AppKit still owns the material, refraction, and accessibility fallbacks.
+private final class OrbContent: FlippedView {
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard bounds.width > 4,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+              !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let face = NSBezierPath(ovalIn: bounds)
+        face.addClip()
+        let r = bounds.width / 2
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        let soft = NSColor.white.withAlphaComponent(0)
+        let rim = NSGradient(colors: [soft, soft, .white.withAlphaComponent(0.17)],
+                             atLocations: [0, 0.84, 1], colorSpace: .deviceRGB)
+        rim?.draw(fromCenter: center, radius: 0, toCenter: center, radius: r, options: [])
+        let start = NSPoint(x: center.x - r*0.47, y: center.y - r*0.88)
+        NSGradient(starting: .white.withAlphaComponent(0.32), ending: soft)?
+            .draw(fromCenter: start, radius: 0, toCenter: start, radius: r*0.62, options: [])
+        let ring = NSBezierPath(ovalIn: bounds)
+        ring.append(NSBezierPath(ovalIn: bounds.insetBy(dx: 1.1, dy: 1.1)))
+        ring.windingRule = .evenOdd
+        NSGradient(colors: [0.74, 0.26, 0.12, 0.46].map { NSColor.white.withAlphaComponent($0) })?
+            .draw(in: ring, angle: 62)
+    }
+}
+
 /// The registered destination stays alive as the small edge band becomes a drop target.
 @MainActor
 final class EdgeShelf {
@@ -31,9 +60,9 @@ final class EdgeShelf {
     let bands: [NSRect]
     private let surface = Grip(frame: .zero)
     private let glass = NSGlassEffectView()
-    private let inside = FlippedView()
+    private let inside = OrbContent()
     private let number = caption("", size: 13, weight: .semibold)
-    private let hint = NSVisualEffectView()
+    private let hint = NSGlassEffectView()
     private var entries: [Entry] = []
     private var activeBand: NSRect?
     private var armed: Bool { activeBand != nil }
@@ -65,12 +94,17 @@ final class EdgeShelf {
         let label = caption("松开以暂存", size: 12, weight: .medium)
         label.frame = NSRect(x: 4, y: 3, width: 78, height: 18)
         label.alignment = .center
-        hint.material = .hudWindow
-        hint.state = .active
-        hint.wantsLayer = true
-        hint.layer?.cornerRadius = 12
-        hint.layer?.masksToBounds = true
-        hint.addSubview(label)
+        hint.appearance = NSAppearance(named: .darkAqua)
+        hint.style = .regular
+        hint.tintColor = NSColor(calibratedWhite: 0.05, alpha: 0.66)
+        hint.cornerRadius = 12
+        let hintBody = FlippedView()
+        hint.contentView = hintBody
+        hintBody.wantsLayer = true
+        hintBody.layer?.cornerRadius = 12
+        hintBody.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.40).cgColor
+        label.textColor = .white
+        hintBody.addSubview(label)
         surface.addSubview(hint)
         surface.setAccessibilityElement(true)
         surface.setAccessibilityRole(.button)
@@ -102,7 +136,11 @@ final class EdgeShelf {
         entries = items
         number.stringValue = items.count > 99 ? "99+" : String(items.count)
         surface.setAccessibilityLabel("打开暂存区，\(items.count) 项")
-        if hidden { receiving = false; activeBand = nil }
+        if hidden {
+            receiving = false
+            activeBand = nil
+            surface.resetDrag()
+        }
         if !receiving { layoutRest(hovered: false) }
     }
 
@@ -117,6 +155,7 @@ final class EdgeShelf {
         guard armed || receiving else { return }
         activeBand = nil
         receiving = false
+        surface.resetDrag()
         layoutRest(hovered: false)
     }
 
@@ -145,6 +184,7 @@ final class EdgeShelf {
         let origin = edge == .right ? rect.width - offset : offset - diameter
         let y = rect.maxY - restingY
         glass.cornerRadius = diameter / 2
+        inside.needsDisplay = true
         glass.frame = NSRect(x: origin, y: y - diameter/2, width: diameter, height: diameter)
         number.frame = NSRect(x: edge == .right ? w - 30 : 0, y: y - 9, width: 30, height: 18)
         panel.orderFrontRegardless()
@@ -159,6 +199,7 @@ final class EdgeShelf {
         glass.isHidden = false
         number.isHidden = true
         glass.cornerRadius = 62
+        inside.needsDisplay = true
         let frame = NSRect(x: edge == .right ? 16 : 10, y: 6, width: 124, height: 124)
         glass.frame = frame
         inside.subviews.forEach { $0.removeFromSuperview() }
@@ -181,11 +222,12 @@ final class EdgeShelf {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         // One short entrance. The hit target itself is full size throughout.
         glass.wantsLayer = true
-        let reveal = CABasicAnimation(keyPath: "transform.translation.x")
-        reveal.fromValue = edge == .right ? 46 : -46
-        reveal.toValue = 0
-        reveal.duration = 0.16
-        reveal.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let reveal = CABasicAnimation(keyPath: "transform")
+        let origin = CATransform3DMakeTranslation(edge == .right ? 36 : -36, 0, 0)
+        reveal.fromValue = NSValue(caTransform3D: CATransform3DScale(origin, 0.74, 0.93, 1))
+        reveal.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        reveal.duration = 0.17
+        reveal.timingFunction = CAMediaTimingFunction(controlPoints: 0.19, 0.80, 0.38, 1)
         glass.layer?.add(reveal, forKey: "edge")
     }
 

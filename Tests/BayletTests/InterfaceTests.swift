@@ -3,8 +3,33 @@ import XCTest
 import ShelfCore
 @testable import Baylet
 
+private struct Peer {
+    let nonce = UUID()
+    var board: NSPasteboard { NSPasteboard(name: NSPasteboard.Name("BayletTests-" + nonce.uuidString)) }
+
+    @MainActor func run(_ action: String, urls: [URL]) throws {
+        let process = Process()
+        let products = Bundle(for: InterfaceTests.self).bundleURL.deletingLastPathComponent()
+        process.executableURL = products.appendingPathComponent("TransferPeer")
+        process.arguments = [action, nonce.uuidString] + urls.map(\.path)
+        try process.run()
+        let deadline = Date().addingTimeInterval(8)
+        while process.isRunning && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        guard !process.isRunning else {
+            process.terminate()
+            XCTFail("TransferPeer timed out")
+            return
+        }
+        XCTAssertEqual(process.terminationStatus, 0, "TransferPeer \(action)")
+    }
+}
+
 private final class SimulatedDrop: NSObject, NSDraggingInfo {
-    let draggingPasteboard = NSPasteboard.withUniqueName()
+    let peer = Peer()
+    var draggingPasteboard: NSPasteboard { peer.board }
+
     var draggingSourceOperationMask: NSDragOperation = [.copy, .move]
     var draggingDestinationWindow: NSWindow?
     var draggingLocation = NSPoint.zero
@@ -69,7 +94,7 @@ final class InterfaceTests: XCTestCase {
         sender.draggingPasteboard.setString("Text only", forType: .string)
         XCTAssertEqual(drop.draggingEntered(sender), [])
         sender.draggingPasteboard.clearContents()
-        XCTAssertTrue(sender.draggingPasteboard.writeObjects(urls.map { $0 as NSURL }))
+        try sender.peer.run("offer", urls: urls)
         sender.draggingSourceOperationMask = .move
         XCTAssertEqual(drop.draggingEntered(sender), [])
         sender.draggingSourceOperationMask = .copy
@@ -141,11 +166,12 @@ final class InterfaceTests: XCTestCase {
             let keys: Set<IndexPath> = [IndexPath(item: 0, section: 0), IndexPath(item: 1, section: 0)]
             panel.fileList.selectionIndexPaths = keys
             XCTAssertEqual(panel.selectedURLs.count, 2)
-            let board = NSPasteboard.withUniqueName()
+            let peer = Peer()
+            let board = peer.board
             defer { board.releaseGlobally() }
             let writers = keys.sorted().compactMap { panel.collectionView(panel.fileList, pasteboardWriterForItemAt: $0) }
             XCTAssertTrue(board.writeObjects(writers))
-            XCTAssertEqual(Files.read(board).map(\.lastPathComponent), ["海岸.txt", "报告.md"])
+            try peer.run("verify", urls: Array(urls.prefix(2)))
             panel.fileList.selectionIndexPaths = []
             try snapshot(panel.drop, grid ? "grid" : "list")
         }
@@ -213,7 +239,7 @@ final class InterfaceTests: XCTestCase {
         let surface = DropSurface(frame: .zero)
         let sender = SimulatedDrop()
         defer { sender.draggingPasteboard.releaseGlobally() }
-        XCTAssertTrue(sender.draggingPasteboard.writeObjects([urls[0] as NSURL]))
+        try sender.peer.run("offer", urls: [urls[0]])
         var shown = 0, hidden = 0, total = 0
         surface.enter = { _ in shown += 1 }
         surface.leave = { hidden += 1 }
@@ -234,5 +260,128 @@ final class InterfaceTests: XCTestCase {
         surface.draggingEnded(sender)
         XCTAssertEqual(hidden, 2)
         XCTAssertEqual(total, 1)
+    }
+
+    @MainActor func testDropResetAndLateExitCannotDismissNewSession() throws {
+        let (_, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = DropSurface(frame: .zero)
+        let a = SimulatedDrop(), b = SimulatedDrop()
+        defer { a.draggingPasteboard.releaseGlobally(); b.draggingPasteboard.releaseGlobally() }
+        try a.peer.run("offer", urls: [urls[0]])
+        try b.peer.run("offer", urls: [urls[1]])
+        b.draggingSequenceNumber = 2
+        var enters = 0, exits = 0
+        target.enter = { _ in enters += 1 }
+        target.leave = { exits += 1 }
+        XCTAssertEqual(target.draggingEntered(a), .copy)
+        target.resetDrag()
+        target.resetDrag()
+        XCTAssertEqual(target.draggingEntered(b), .copy)
+        target.draggingExited(a)
+        XCTAssertEqual(enters, 2)
+        XCTAssertEqual(exits, 1)
+        target.draggingExited(b)
+        XCTAssertEqual(exits, 2)
+    }
+
+    @MainActor func testDuplicateFilenamesShowContextInBothModesAndDismissClearsSelection() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = try Shelf(directory: dir)
+        let other = urls[2].appendingPathComponent(urls[0].lastPathComponent)
+        try Data("second".utf8).write(to: other)
+        let ids = try shelf.add([other, urls[0], urls[1]])
+        let panel = ShelfPanel()
+        panel.alphaValue = 0
+        defer { panel.dismiss() }
+        for grid in [true, false] {
+            panel.isGrid = grid
+            panel.present(shelf.entries, on: screen, at: screen.frame.midY, edge: .right)
+            panel.drop.layoutSubtreeIfNeeded()
+            let index = IndexPath(item: 0, section: 0)
+            let cell = try XCTUnwrap(panel.fileList.item(at: index))
+            let labels = cell.view.subviews.compactMap { $0 as? NSTextField }
+            XCTAssertTrue(labels.contains { $0.stringValue == "素材" })
+            XCTAssertTrue(labels.allSatisfy { cell.view.bounds.contains($0.frame) })
+            XCTAssertNil(panel.folderHints[ids[2]])
+            panel.focus([ids[0]])
+            XCTAssertEqual(panel.selectedIDs, Set([ids[0]]))
+            panel.dismiss()
+            XCTAssertTrue(panel.selectedIDs.isEmpty)
+        }
+    }
+
+    @MainActor func testEmptyHintTracksEdgeAndKeyboardOpensTheRightSelection() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = try Shelf(directory: dir)
+        let ids = try shelf.add(urls)
+        let panel = ShelfPanel()
+        panel.alphaValue = 0
+        defer { panel.dismiss() }
+        func text(_ view: NSView) -> [String] {
+            view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } + view.subviews.flatMap { text($0) }
+        }
+        for edge in [Edge.left, .right] {
+            panel.present([], on: screen, at: screen.frame.midY, edge: edge)
+            XCTAssertTrue(text(panel.drop).contains(edge == .left ? "将文件拖到屏幕左边缘" : "将文件拖到屏幕右边缘"))
+        }
+        panel.present(shelf.entries, on: screen, at: screen.frame.midY, edge: .right)
+        func command(_ key: String) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: key,
+                charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0))
+            return panel.performKeyEquivalent(with: event)
+        }
+        XCTAssertTrue(try command("a"))
+        XCTAssertEqual(panel.selectedIDs, Set(ids))
+        var restored = false
+        panel.undoRemoval = { restored = true }
+        XCTAssertTrue(try command("z"))
+        XCTAssertTrue(restored)
+        XCTAssertTrue(try command("w"))
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor func testIndependentCopyOfferedOnlyForOneAvailableFile() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = try Shelf(directory: dir)
+        let ids = try shelf.add(urls)
+        let panel = ShelfPanel()
+        panel.alphaValue = 0
+        defer { panel.dismiss() }
+        panel.present(shelf.entries, on: screen, at: screen.frame.midY, edge: .right)
+        func offersCopy() -> Bool { panel.itemMenu().items.contains { $0.title == "保留独立副本…" } }
+        var chosen: UUID?
+        panel.keepCopy = { chosen = $0.id }
+        panel.focus([ids[0], ids[1]])
+        XCTAssertFalse(offersCopy())
+        panel.copySelected()
+        XCTAssertNil(chosen)
+        panel.focus([ids[2]])
+        XCTAssertFalse(offersCopy())
+        panel.focus([ids[0]])
+        XCTAssertTrue(offersCopy())
+        panel.copySelected()
+        XCTAssertEqual(chosen, ids[0])
+        try FileManager.default.removeItem(at: urls[0])
+        XCTAssertFalse(offersCopy())
+    }
+
+    @MainActor func testBackgroundActivityReturnsCopyAndHonorsEarlyCancellation() async throws {
+        let (_, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let job = CopyActivity(source: urls[0], directory: urls[2])
+        let output = try await job.run()
+        XCTAssertEqual(try Data(contentsOf: output), try Data(contentsOf: urls[0]))
+        let cancel = CopyActivity(source: urls[1], directory: urls[2])
+        cancel.cancel()
+        do {
+            _ = try await cancel.run()
+            XCTFail("Cancelled copy must not start")
+        } catch is CancellationError { }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: urls[2].path).count, 1)
     }
 }

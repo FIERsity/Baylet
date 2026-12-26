@@ -5,6 +5,8 @@ public struct Entry: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let lastURL: URL
     private let bookmark: Data
+    // Absent on 0.1 and 0.2 records. Upgrade those on the next successful resolution.
+    private let localOnly: Bool?
 
     static func isLocal(_ url: URL) -> Bool {
         url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost")
@@ -15,7 +17,11 @@ public struct Entry: Identifiable, Codable, Equatable, Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileReadNoSuchFile) }
         self.id = id
         lastURL = url.standardizedFileURL
-        bookmark = try lastURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        // Persistent local metadata and interprocess drag URLs have different
+        // lifetimes. Do not put transferable ephemeral extensions in the index.
+        bookmark = try lastURL.bookmarkData(options: [.withoutImplicitSecurityScope],
+                                            includingResourceValuesForKeys: nil, relativeTo: nil)
+        localOnly = true
     }
 
     public func resolve() -> URL? {
@@ -24,7 +30,7 @@ public struct Entry: Identifiable, Codable, Equatable, Sendable {
     }
 
     private func resolve(stale: inout Bool) -> URL? {
-        guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting, .withoutImplicitStartAccessing],
                                  relativeTo: nil, bookmarkDataIsStale: &stale),
               Self.isLocal(url), FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url.standardizedFileURL
@@ -32,7 +38,7 @@ public struct Entry: Identifiable, Codable, Equatable, Sendable {
 
     fileprivate func refreshed() -> Self {
         var stale = false
-        guard let url = resolve(stale: &stale), stale || url != lastURL else { return self }
+        guard let url = resolve(stale: &stale), localOnly != true || stale || url != lastURL else { return self }
         return (try? Self(url: url, id: id)) ?? self
     }
 }
@@ -59,22 +65,24 @@ public final class Shelf {
         }
     }
 
-    /// Preserve incoming order. Decode late-bound file providers only once per
-    /// incoming URL. No existing bookmarks need to be resolved in the drag loop.
+    /// Preserve the order of incoming URLs. Revalidate only matching paths
+    /// here in case a new file now occupies a renamed original's old location.
     @discardableResult
     public func add(_ urls: [URL]) throws -> [UUID] {
         guard !urls.isEmpty else { return [] }
-        let idsByPath = Dictionary(entries.map { ($0.lastURL.path, $0.id) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
-        var front: [Entry] = []
-        for url in urls {
+        var incoming = Set<String>()
+        let ordered = try urls.compactMap { url -> URL? in
             guard Entry.isLocal(url) else { throw CocoaError(.fileReadUnsupportedScheme) }
             let key = url.standardizedFileURL
-            guard seen.insert(key.path).inserted else { continue }
-            front.append(try Entry(url: key, id: idsByPath[key.path] ?? UUID()))
+            return incoming.insert(key.path).inserted ? key : nil
         }
-        try commit(front + entries.filter { !seen.contains($0.lastURL.path) })
-        removed.removeAll { seen.contains($0.element.lastURL.path) }
+        let existing = entries.map { item in
+            incoming.contains(item.lastURL.path) ? item.refreshed() : item
+        }
+        let idsByPath = Dictionary(existing.map { ($0.lastURL.path, $0.id) }, uniquingKeysWith: { first, _ in first })
+        let front = try ordered.map { key in try Entry(url: key, id: idsByPath[key.path] ?? UUID()) }
+        try commit(front + existing.filter { !incoming.contains($0.lastURL.path) })
+        removed.removeAll { incoming.contains($0.element.lastURL.path) }
         return front.map(\.id)
     }
 
@@ -114,6 +122,19 @@ public final class Shelf {
         }
         try commit(updated)
         removed.removeAll { $0.element.lastURL.path == replacement.lastURL.path }
+    }
+
+    /// The shelf stays usable during a copy. Only switch the original entry
+    /// if the user has not removed it or relinked it in the meantime.
+    @discardableResult
+    public func adoptCopy(_ id: UUID, from source: URL, at copy: URL) throws -> Bool {
+        guard let item = entries.first(where: { $0.id == id }),
+              item.resolve()?.standardizedFileURL.path == source.standardizedFileURL.path,
+              copy.standardizedFileURL.path != source.standardizedFileURL.path,
+              !entries.contains(where: { $0.id != id && $0.lastURL.path == copy.standardizedFileURL.path })
+        else { return false }
+        try relink(id, to: copy)
+        return true
     }
 
     /// Can run on a worker queue. The snapshot check prevents a stale result

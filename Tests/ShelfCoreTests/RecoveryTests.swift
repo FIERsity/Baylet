@@ -93,4 +93,54 @@ final class RecoveryTests: XCTestCase {
         XCTAssertThrowsError(try shelf.add([files[3], remote]))
         XCTAssertEqual(try Shelf(directory: root).entries, existing)
     }
+
+    func testLegacyIndexWithoutLocalOnlyFlagMigratesOnRefresh() throws {
+        struct Legacy: Encodable { let id: UUID; let lastURL: URL; let bookmark: Data }
+        let location = root.appendingPathComponent("shelf-v1.json")
+        let old = try files.map { url in
+            Legacy(id: UUID(), lastURL: url, bookmark: try url.bookmarkData(options: [], includingResourceValuesForKeys:nil, relativeTo:nil))
+        }
+        try JSONEncoder().encode(old).write(to: location, options: .atomic)
+        let upgrade = try Shelf(directory: root)
+        XCTAssertEqual(upgrade.entries.map(\.id), old.map(\.id))
+        try upgrade.refresh()
+        let raw = try Data(contentsOf:location)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with:raw) as? [[String:Any]])
+        XCTAssertTrue(fields.allSatisfy { $0["localOnly"] as? Bool == true })
+        let after = try Shelf(directory:root)
+        XCTAssertEqual(after.entries.map(\.id), old.map(\.id))
+        XCTAssertEqual(after.entries.compactMap { $0.resolve()?.lastPathComponent }, files.map(\.lastPathComponent))
+        try after.refresh()
+        XCTAssertEqual(try Data(contentsOf:location),raw)
+    }
+
+    func testDuplicateNamesInDifferentFoldersSurviveReopen() throws {
+        let same = root.appendingPathComponent("其他")
+        try FileManager.default.createDirectory(at: same, withIntermediateDirectories:false)
+        let second = same.appendingPathComponent(files[0].lastPathComponent)
+        try Data("other copy".utf8).write(to:second)
+        try shelf.add([second, files[0], second])
+        let check = try Shelf(directory:root)
+        XCTAssertEqual(check.entries.count,4)
+        let one = try XCTUnwrap(check.entries[0].resolve())
+        let two = try XCTUnwrap(check.entries[1].resolve())
+        XCTAssertNotEqual(one.path,two.path)
+        XCTAssertNotEqual(try Data(contentsOf:one), try Data(contentsOf:two))
+    }
+
+    func testLargeSelectionMaintainsOrderAndUndo() throws {
+        let sources = try (0..<150).map { i -> URL in
+            let url = root.appendingPathComponent("选区 \(i).txt")
+            try Data([UInt8(i)]).write(to:url)
+            return url
+        }
+        let ids = try shelf.add(sources + sources)
+        XCTAssertEqual(ids.count, sources.count)
+        let reopened = try Shelf(directory:root)
+        XCTAssertEqual(reopened.entries.prefix(150).map(\.id), ids)
+        try reopened.remove(Set(ids))
+        XCTAssertEqual(reopened.entries.count,3)
+        XCTAssertEqual(try reopened.undoRemoval(),Set(ids))
+        XCTAssertEqual(reopened.entries.map(\.id),shelf.entries.map(\.id))
+    }
 }

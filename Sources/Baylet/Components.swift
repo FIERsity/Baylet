@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 import ShelfCore
 
 @MainActor
@@ -45,31 +46,62 @@ class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-final class FileIcon: NSImageView {
+final class FileIcon: NSView {
+    private let content = NSImageView()
     private var request: QLThumbnailGenerator.Request?
+    private let side: CGFloat
 
     init(url: URL?, side: CGFloat) {
+        self.side = side
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
-        imageScaling = .scaleProportionallyUpOrDown
+        content.frame = bounds
+        content.imageScaling = .scaleProportionallyUpOrDown
+        addSubview(content)
+        setAccessibilityElement(false)
         guard let url else {
-            image = symbol("questionmark.folder", "原件不可用")
+            content.image = symbol("questionmark.folder", "原件不可用")
+            content.contentTintColor = .secondaryLabelColor
             return
         }
-        image = NSWorkspace.shared.icon(forFile: url.path)
-        guard !url.hasDirectoryPath else { return }
+        // A page of miniature text is hard to distinguish from a blank sheet.
+        // Keep Finder's file-type icons for documents and folders.
+        content.image = NSWorkspace.shared.icon(forFile: url.path)
+        guard !url.hasDirectoryPath, let type = UTType(filenameExtension: url.pathExtension),
+              type.conforms(to: .image) || type.conforms(to: .movie) else { return }
         let job = QLThumbnailGenerator.Request(fileAt: url, size: frame.size,
                                               scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               representationTypes: .thumbnail)
         request = job
         QLThumbnailGenerator.shared.generateBestRepresentation(for: job) { [weak self] result, _ in
+            let preview = result?.cgImage
             DispatchQueue.main.async {
-                guard let self, let result else { return }
-                self.image = result.nsImage
+                guard let self else { return }
                 self.request = nil
+                if let preview { self.showPhoto(NSImage(cgImage: preview, size: .zero)) }
             }
         }
     }
-    deinit { if let request { QLThumbnailGenerator.shared.cancel(request) } }
+
+    private func showPhoto(_ image: NSImage) {
+        let largest = max(image.size.width, image.size.height)
+        guard largest > 0 else { return }
+        let size = NSSize(width: ceil(image.size.width * side / largest),
+                          height: ceil(image.size.height * side / largest))
+        content.frame = NSRect(x: floor((side - size.width)/2), y: floor((side - size.height)/2),
+                               width: size.width, height: size.height)
+        content.image = image
+        wantsLayer = true
+        layer?.shadowOpacity = 0.22
+        layer?.shadowRadius = side < 40 ? 1 : 2.5
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
+        content.wantsLayer = true
+        content.layer?.masksToBounds = true
+        content.layer?.cornerRadius = side < 40 ? 2 : 3.5
+        content.layer?.borderWidth = side < 40 ? 1 : 2
+        content.layer?.borderColor = NSColor.white.withAlphaComponent(0.94).cgColor
+    }
+
+    isolated deinit { if let request { QLThumbnailGenerator.shared.cancel(request) } }
     required init?(coder: NSCoder) { fatalError() }
 }
 
@@ -107,6 +139,8 @@ class DropSurface: FlippedView {
         activeSequence = nil
         leave?()
     }
+
+    func resetDrag() { clear(nil) }
 
     private func negotiate(_ sender: NSDraggingInfo) -> NSDragOperation {
         let result = operation(sender)

@@ -8,8 +8,9 @@ let package = Package(
     targets: [
         .target(name: "ShelfCore"),
         .executableTarget(name: "Baylet", dependencies: ["ShelfCore"]),
-        .testTarget(name: "BayletTests", dependencies: ["Baylet", "ShelfCore"]),
+        .executableTarget(name: "TransferPeer", path: "Tests/TransferPeer"),
+        .testTarget(name: "BayletTests", dependencies: ["Baylet", "ShelfCore", "TransferPeer"]),
         .testTarget(name: "ShelfCoreTests", dependencies: ["ShelfCore"])
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )
