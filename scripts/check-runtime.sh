@@ -20,10 +20,10 @@ profile='(version 1)
                    (literal "/usr/bin/clang"))'
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export DEVELOPER_DIR=/nonexistent-baylet-developer-directory
-/usr/bin/sandbox-exec -p "$profile" "$exe" --check-installation
-# Never prompt to install Rosetta. Also execute the Intel slice if the system
-# already has a translation runtime and this is a universal build.
-if [[ "$(/usr/bin/uname -m)" == arm64 && -f /Library/Apple/usr/libexec/oah/libRosettaRuntime ]] &&
-    /usr/bin/file "$exe" | /usr/bin/grep -q x86_64; then
-    /usr/bin/sandbox-exec -p "$profile" /usr/bin/arch -x86_64 "$exe" --check-installation
+# Stay native even when run from a translated terminal. Never force Intel
+# execution on Apple silicon: macOS may flag it as requiring Rosetta.
+if [[ "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)" == 1 ]]; then
+    /usr/bin/sandbox-exec -p "$profile" /usr/bin/arch -arm64 "$exe" --check-installation
+else
+    /usr/bin/sandbox-exec -p "$profile" "$exe" --check-installation
 fi

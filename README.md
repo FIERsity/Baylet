@@ -4,15 +4,19 @@
   <p>把文件拖到屏幕边缘，换个窗口，再一起带走。</p>
 </div>
 
-Baylet 是一款原生 macOS 菜单栏工具。适用于 macOS 26 及以上的 Apple 芯片 Mac 和兼容的 Intel Mac。运行时只用系统框架。
+[English](README.en.md) · [MIT 许可](LICENSE) · [参与开发](CONTRIBUTING.md)
+
+Baylet 是一款开源的原生 macOS 菜单栏工具。适用于 macOS 26 及以上的 Apple 芯片 Mac 和兼容的 Intel Mac。运行时只用系统框架。
 
 **[下载 Baylet 0.3.1 安装镜像](https://github.com/FIERsity/Baylet/releases/download/v0.3.1/Baylet-0.3.1-universal.dmg)** · [ZIP 备选](https://github.com/FIERsity/Baylet/releases/download/v0.3.1/Baylet-0.3.1-universal.zip) · [发布说明](https://github.com/FIERsity/Baylet/releases/tag/v0.3.1)
 
 ## 安装
 
-1. 用有仓库访问权的账号登录 GitHub。下载文件名含 universal 的 DMG 或 ZIP。页面底部的 Source code 是源码。
+1. 从上方链接下载文件名含 universal 的 DMG 或 ZIP。页面底部的 Source code 是源码。
 2. 如果旧版正在运行，先从菜单栏退出。打开 DMG，把 Baylet 拖入「应用程序」，再推出安装镜像。如果下载了 ZIP，解压后把 Baylet 移到「应用程序」。
 3. 从「应用程序」打开 Baylet。**使用时不需要 Xcode、命令行开发工具或 Python。**
+
+**Apple 芯片兼容性。** 通用版包含原生 arm64 代码，正常使用不需要 Rosetta。若曾主动以 Intel 模式运行而看到 macOS 28 的兼容性通知，可在访达的「显示简介」中核对应用种类。若有「使用 Rosetta 打开」选项，请保持关闭。详见 [Apple 的 Rosetta 说明](https://support.apple.com/zh-cn/102527)。
 
 **首次打开提示。** 0.3.1 使用本机临时签名，未做 Apple Developer ID 签名和公证。Gatekeeper 默认分发评估未通过。GitHub 的 Verified 标记用于核对[安装包校验清单](releases/v0.3.1/SHA256SUMS)对应的提交。它无法代替 Apple 的分发签名。
 
@@ -86,7 +90,7 @@ open dist/Baylet.app
 
 默认生成包含 arm64、x86_64 的通用版 <code>dist/Baylet.app</code> 及 <code>dist/Baylet.zip</code>。指定 <code>BAYLET_ARCHS=native</code> 可只构建本机架构。打包脚本会移除调试路径并检查动态库依赖。若本机已有 Developer ID，可用 <code>BAYLET_SIGN_IDENTITY</code> 指定本机身份。Apple 公证需要另行完成。
 
-安装包自检使用临时文件，验证文件书签、暂存区布局和拖出数据。在测试进程中禁止访问常用 Xcode 和开发工具路径。有 Rosetta 的 Apple 芯片 Mac 还会执行 Intel 架构自检。该测试不修改系统安全设置，也不能代替 Gatekeeper 分发评估。
+安装包自检使用临时文件，验证文件书签、暂存区布局和拖出数据。在测试进程中禁止访问常用 Xcode 和开发工具路径。脚本只运行本机原生架构，不会主动开启 Rosetta。该测试不修改系统安全设置，也不能代替 Gatekeeper 分发评估。
 
 ### 制作发布包
 
@@ -109,3 +113,7 @@ python3 -m pip install -r scripts/dmg-requirements.txt
 - 在 Apple 芯片 Mac 上以独立配置实测了访达拖入、列表单项拖回、标题整组拖回、旧记录迁移和成功后移除记录。原件与目标副本逐字节一致。多屏目前只做了几何测试。全屏空间、浏览器上传及其他应用的接收行为仍需在对应环境验收。
 
 [早期流程概念](docs/design/flow.png) · [收起状态探索](docs/design/rest.png) · [展开状态探索](docs/design/views.png)
+
+## 开源许可
+
+项目源码与构建脚本采用 [MIT 许可证](LICENSE)。欢迎使用、修改和分发，分发时请保留版权和许可声明。界面示例中的系统控件、应用名称和第三方文件图标归各自权利人所有。
