@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-public enum Edge: String {
+public enum Edge: String, Sendable {
     case left, right
 
     /// Keep every exposed part of a staggered display edge. A side Dock occupies

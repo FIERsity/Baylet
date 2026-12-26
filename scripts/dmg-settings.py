@@ -3,9 +3,9 @@ from pathlib import Path
 
 app = Path(defines["app"])
 files = [str(app)]
-icon = str(app / "Contents/Resources/Baylet.icns")
+icon = defines["volume_icon"]
 symlinks = {"Applications": "/Applications"}
-format = "UDZO"
+format = "ULMO"
 filesystem = "HFS+"
 size = "28M"
 background = defines["art"]

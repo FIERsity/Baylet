@@ -327,6 +327,9 @@ final class InterfaceTests: XCTestCase {
             panel.present([], on: screen, at: screen.frame.midY, edge: edge)
             XCTAssertTrue(text(panel.drop).contains(edge == .left ? "将文件拖到屏幕左边缘" : "将文件拖到屏幕右边缘"))
         }
+        panel.bothEdges = true
+        panel.present([], on: screen, at: screen.frame.midY, edge: .left)
+        XCTAssertTrue(text(panel.drop).contains("将文件拖到屏幕左边缘或右边缘"))
         panel.present(shelf.entries, on: screen, at: screen.frame.midY, edge: .right)
         func command(_ key: String) throws -> Bool {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
@@ -334,6 +337,10 @@ final class InterfaceTests: XCTestCase {
                 charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0))
             return panel.performKeyEquivalent(with: event)
         }
+        var settingsRequested = false
+        panel.showSettings = { settingsRequested = true }
+        XCTAssertTrue(try command(","))
+        XCTAssertTrue(settingsRequested)
         XCTAssertTrue(try command("a"))
         XCTAssertEqual(panel.selectedIDs, Set(ids))
         var restored = false
@@ -383,5 +390,59 @@ final class InterfaceTests: XCTestCase {
             XCTFail("Cancelled copy must not start")
         } catch is CancellationError { }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: urls[2].path).count, 1)
+    }
+
+    @MainActor func testDropsOnBothSidesShareRecordsAndChooseNearestGrip() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let index = try Shelf(directory: dir)
+        let sides = try EdgeMode.both.enabledEdges.map { edge in
+            let band = try XCTUnwrap(edge.activationBands(screen: screen.frame, visible: screen.visibleFrame,
+                                                          others: []).first)
+            let side = EdgeShelf(screen: screen, edge: edge, band: band, height: .middle)
+            side.panel.alphaValue = 0
+            side.panel.ignoresMouseEvents = true
+            side.received = { urls in (try? index.add(urls)) != nil }
+            return side
+        }
+        defer { sides.forEach { $0.panel.orderOut(nil) } }
+        for (i, side) in sides.enumerated() {
+            XCTAssertEqual(side.anchor, side.band.midY.rounded())
+            let location = NSPoint(x: side.band.midX, y: side.band.midY)
+            XCTAssertTrue(EdgeShelf.nearest(in: sides, to: location) === side)
+            let sender = SimulatedDrop()
+            defer { sender.draggingPasteboard.releaseGlobally() }
+            try sender.peer.run("offer", urls: [urls[i]])
+            let drop = try XCTUnwrap(side.panel.contentView as? DropSurface)
+            side.arm()
+            sender.draggingDestinationWindow = side.panel
+            sender.draggingLocation = side.panel.convertPoint(fromScreen: location)
+            XCTAssertEqual(drop.draggingEntered(sender), .copy)
+            XCTAssertTrue(side.receiving)
+            XCTAssertTrue(side.panel.frame.contains(location))
+            XCTAssertTrue(drop.performDragOperation(sender))
+            XCTAssertFalse(side.receiving)
+            XCTAssertEqual(index.entries.count, i + 1)
+            for peer in sides {
+                peer.update(index.entries, hidden: false)
+                XCTAssertEqual(peer.panel.frame.width, 11)
+                if peer.edge == .left { XCTAssertEqual(peer.panel.frame.minX, peer.band.minX) }
+                else { XCTAssertEqual(peer.panel.frame.maxX, peer.band.maxX) }
+                let view = try XCTUnwrap(peer.panel.contentView)
+                let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+                    modifierFlags: [], timestamp: 0, windowNumber: peer.panel.windowNumber,
+                    context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
+                view.mouseEntered(with: hover)
+                XCTAssertEqual(peer.panel.frame.width, 34)
+                view.mouseExited(with: hover)
+                XCTAssertEqual(peer.panel.frame.width, 11)
+            }
+        }
+        XCTAssertEqual(Set(index.entries.compactMap { $0.resolve()?.lastPathComponent }),
+                       Set(urls.prefix(2).map(\.lastPathComponent)))
+        sides[0].update(index.entries, hidden: true)
+        XCTAssertFalse(sides[0].panel.isVisible)
+        XCTAssertTrue(sides[1].panel.isVisible)
+        XCTAssertNil(EdgeShelf.nearest(in: [], to: .zero))
     }
 }

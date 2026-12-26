@@ -2,7 +2,7 @@
 # Exercise the installed executable with all development tools deliberately
 # inaccessible. This test adds restrictions for one child process only.
 set -euo pipefail
-app="$1"
+app="$(cd "$1" && pwd -P)"
 exe="$app/Contents/MacOS/Baylet"
 test -x "$exe"
 /usr/bin/codesign --verify --all-architectures --deep --strict "$app"

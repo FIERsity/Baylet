@@ -40,7 +40,10 @@ final class ShelfPanel: FloatingPanel, @MainActor QLPreviewPanelDataSource {
     private var closeTimer: Timer?
     private weak var previewWindow: QLPreviewPanel?
     private(set) var entries: [Entry] = []
-    var isGrid = UserDefaults.standard.bool(forKey: "grid")
+    var isGrid = false
+    var bothEdges = false
+    var gridChanged: ((Bool) -> Void)?
+    var showSettings: (() -> Void)?
     private var outgoing: Set<UUID> = []
     private var initialOpacity: CGFloat = 1
     var isExporting: Bool { !outgoing.isEmpty }
@@ -168,7 +171,8 @@ final class ShelfPanel: FloatingPanel, @MainActor QLPreviewPanelDataSource {
             index = ShelfSearch(records)
         }
         if records.isEmpty, isSearching { setSearching(false) }
-        prompt.stringValue = edge == .right ? "将文件拖到屏幕右边缘" : "将文件拖到屏幕左边缘"
+        prompt.stringValue = bothEdges ? "将文件拖到屏幕左边缘或右边缘" :
+            (edge == .right ? "将文件拖到屏幕右边缘" : "将文件拖到屏幕左边缘")
         handle.update(count: records.count)
         modes.selectedSegment = isGrid ? 1 : 0
         let rows = isGrid ? (records.count + 2) / 3 : records.count
@@ -242,7 +246,7 @@ final class ShelfPanel: FloatingPanel, @MainActor QLPreviewPanelDataSource {
     private func setGrid(_ value: Bool) {
         guard isGrid != value, !isExporting else { return }
         isGrid = value
-        UserDefaults.standard.set(isGrid, forKey: "grid")
+        gridChanged?(isGrid)
         relayout?()
     }
 
@@ -398,6 +402,7 @@ final class ShelfPanel: FloatingPanel, @MainActor QLPreviewPanelDataSource {
         }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch event.charactersIgnoringModifiers {
+            case ",": showSettings?(); return true
             case "f": showSearch(); return true
             case "a":
                 if editing { search.selectText(nil) } else { selectAllFiles() }

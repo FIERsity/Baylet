@@ -27,8 +27,13 @@ private func artwork(at scale: Int) throws -> Data {
     NSGraphicsContext.current = context
     context.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
 
-    let bounds = NSRect(x: 0, y: 0, width: width, height: height)
-    NSGradient(colors: [tint(0xc6e1ff), tint(0xedf6ff), tint(0xf8fbff)])!.draw(in: bounds, angle: 78)
+    // Use the same tone along each scanline so the disk image can compress
+    // the large flat areas without changing the type or Finder scale.
+    let sky = NSGradient(colors: [tint(0xc6e1ff), tint(0xedf6ff), tint(0xf8fbff)])!
+    for row in 0..<Int(height) * scale {
+        sky.interpolatedColor(atLocation: CGFloat(row) / (height * CGFloat(scale))).setFill()
+        NSRect(x: 0, y: CGFloat(row) / CGFloat(scale), width: width, height: 1 / CGFloat(scale)).fill()
+    }
     for i in 0..<3 {
         let d = CGFloat(i)
         let wave = NSBezierPath()
@@ -39,8 +44,8 @@ private func artwork(at scale: Int) throws -> Data {
                    controlPoint2: .init(x: 300, y: -44 + 69*d))
         wave.line(to: .init(x: width, y: 0))
         wave.close()
-        NSGradient(starting: tint(0x76a8fa, alpha: 0.32 - 0.05*d),
-                   ending: tint(0x87dedf, alpha: 0.22))!.draw(in: wave, angle: 4)
+        tint([0x7fb2fb, 0x6dc0f0, 0x6bd7dc][i], alpha: 0.32 - 0.04*d).setFill()
+        wave.fill()
         tint(0xffffff, alpha: 0.63).setStroke()
         wave.lineWidth = 0.75
         wave.stroke()

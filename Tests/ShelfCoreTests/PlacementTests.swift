@@ -44,4 +44,35 @@ final class PlacementTests: XCTestCase {
         let broken = CGRect(x: 99, y: 200, width: 100, height: 1)
         XCTAssertEqual(Edge.right.activationBands(screen: broken, others: []), [])
     }
+
+    func testModesAndHeightsRetainOlderPlacement() {
+        XCTAssertEqual(EdgeMode.left.enabledEdges, [.left])
+        XCTAssertEqual(EdgeMode.right.enabledEdges, [.right])
+        XCTAssertEqual(Set(EdgeMode.both.enabledEdges), [.left, .right])
+        for side in EdgeMode.both.enabledEdges {
+            let bands = side.activationBands(screen: display, others: [])
+            XCTAssertEqual(bands.count, 1)
+            for area in bands {
+                XCTAssertEqual(GripHeight.lower.anchor(in: area), round(area.minY + area.height * 0.28))
+                XCTAssertEqual(GripHeight.middle.anchor(in: area), round(area.midY))
+                XCTAssertEqual(GripHeight.upper.anchor(in: area), round(area.maxY - area.height * 0.28))
+                for height in GripHeight.allCases {
+                    let y = height.anchor(in: area)
+                    let panel = side.panel(size: CGSize(width: 316, height: 260), in: display, at: y)
+                    XCTAssertTrue(display.contains(panel))
+                    XCTAssertEqual(panel.midY, y)
+                    if side == .left { XCTAssertEqual(panel.minX, display.minX + 9) }
+                    else { XCTAssertEqual(panel.maxX, display.maxX - 9) }
+                }
+            }
+        }
+    }
+
+    func testBothModeDoesNotBlockCrossingBetweenScreens() {
+        let other = display.offsetBy(dx: display.width, dy: 0)
+        let left = EdgeMode.both.enabledEdges.filter { !$0.activationBands(screen: display, others: [other]).isEmpty }
+        let right = EdgeMode.both.enabledEdges.filter { !$0.activationBands(screen: other, others: [display]).isEmpty }
+        XCTAssertEqual(left, [.left])
+        XCTAssertEqual(right, [.right])
+    }
 }

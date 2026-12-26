@@ -4,6 +4,7 @@ import ShelfCore
 private final class Grip: DropSurface {
     var hover: ((Bool) -> Void)?
     var click: (() -> Void)?
+    var options: ((NSView) -> Void)?
     private var tracking: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -17,7 +18,10 @@ private final class Grip: DropSurface {
     override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(point) ? self : nil }
     override func mouseEntered(with event: NSEvent) { hover?(true) }
     override func mouseExited(with event: NSEvent) { hover?(false) }
-    override func mouseDown(with event: NSEvent) { click?() }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { options?(self) } else { click?() }
+    }
+    override func rightMouseDown(with event: NSEvent) { options?(self) }
     override func accessibilityPerformPress() -> Bool { click?(); return true }
 }
 
@@ -68,18 +72,30 @@ final class EdgeShelf {
     private var armed: Bool { activeBand != nil }
     private var hovering = false
     private(set) var receiving = false
-    private var restingY: CGFloat
+    private let restingY: CGFloat
     private var hidden = false
     var anchor: CGFloat { restingY }
     var clicked: (() -> Void)?
+    var options: ((NSView) -> Void)?
     var received: (([URL]) -> Bool)?
 
-    init(screen: NSScreen, edge: Edge, band: NSRect, additional: [NSRect] = []) {
+    /// Prefer the display containing the pointer, then the closest available grip.
+    /// A display boxed in by neighbors may have no exposed side of its own.
+    static func nearest(in sides: [EdgeShelf], to location: NSPoint) -> EdgeShelf? {
+        let local = sides.filter { $0.screen.frame.contains(location) }
+        func distance(_ side: EdgeShelf) -> CGFloat {
+            let x = side.edge == .left ? side.band.minX : side.band.maxX
+            return hypot(location.x - x, location.y - side.anchor)
+        }
+        return (local.isEmpty ? sides : local).min { distance($0) < distance($1) }
+    }
+
+    init(screen: NSScreen, edge: Edge, band: NSRect, additional: [NSRect] = [], height: GripHeight = .lower) {
         self.screen = screen
         self.edge = edge
         self.band = band
         bands = [band] + additional
-        restingY = round(band.minY + band.height * 0.28)
+        restingY = height.anchor(in: band)
         panel.level = .statusBar
         panel.contentView = surface
         surface.wantsLayer = true
@@ -112,6 +128,10 @@ final class EdgeShelf {
             guard let self, !self.armed, !self.receiving else { return }
             self.clicked?()
         }
+        surface.options = { [weak self] view in
+            guard let self, !self.armed, !self.receiving else { return }
+            self.options?(view)
+        }
         surface.hover = { [weak self] in self?.hover($0) }
         surface.enter = { [weak self] in self?.presentBall(at: $0.y) }
         surface.leave = { [weak self] in self?.endDrop() }
@@ -135,7 +155,8 @@ final class EdgeShelf {
         self.hidden = hidden
         entries = items
         number.stringValue = items.count > 99 ? "99+" : String(items.count)
-        surface.setAccessibilityLabel("打开暂存区，\(items.count) 项")
+        let side = edge == .left ? "左侧" : "右侧"
+        surface.setAccessibilityLabel("打开\(side)暂存区，\(items.count) 项")
         if hidden {
             receiving = false
             activeBand = nil

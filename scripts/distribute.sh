@@ -11,8 +11,10 @@ codesign --verify --all-architectures --deep --strict "$app"
 stage="$(mktemp -d "$PWD/dist/installer.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 xcrun swift scripts/DiskImage.swift "$stage"
-python3 -m dmgbuild -s scripts/dmg-settings.py -Dapp="$app" -Dart="$stage/Background.png" Baylet "$stage/$base.dmg"
-ditto -c -k --keepParent --sequesterRsrc "$app" "$stage/$base.zip"
+xcrun swift scripts/CompactIcon.swift "$app/Contents/Resources/Baylet.icns" "$stage/Volume.icns"
+python3 -m dmgbuild -s scripts/dmg-settings.py -Dapp="$app" -Dvolume_icon="$stage/Volume.icns" \
+    -Dart="$stage/Background.png" Baylet "$stage/$base.dmg"
+ditto -c -k --keepParent --norsrc --zlibCompressionLevel 9 "$app" "$stage/$base.zip"
 hdiutil verify "$stage/$base.dmg"
 unzip -tq "$stage/$base.zip"
 (

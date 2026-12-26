@@ -14,7 +14,7 @@ esac
 slices=()
 for arch in "${archs[@]}"; do
     flags=(--scratch-path "$build_dir" -c release --triple "$arch-apple-macosx26.0")
-    swift build "${flags[@]}" --product Baylet -Xswiftc -warnings-as-errors
+    swift build "${flags[@]}" --product Baylet -Xswiftc -warnings-as-errors -Xswiftc -Osize -Xlinker -dead_strip
     bin="$(swift build "${flags[@]}" --show-bin-path)"
     slices+=("$bin/Baylet")
 done
@@ -33,7 +33,7 @@ else
 fi
 # SwiftPM leaves debug-map paths to the builder's working directory in the
 # symbol table. Strip these before applying the final application signature.
-xcrun strip -S "$exe"
+xcrun strip -S -x "$exe"
 if LC_ALL=C grep -aqE '/Users/|/var/folders/|/Applications/Xcode[^/]*\.app/' "$exe"; then
     echo "Local build paths detected in release binary" >&2
     exit 1
@@ -41,6 +41,7 @@ fi
 xcrun lipo "$exe" -verify_arch "${archs[@]}"
 xcrun swift scripts/Icon.swift "$stage/Baylet.iconset"
 iconutil --convert icns "$stage/Baylet.iconset" --output "$app/Contents/Resources/Baylet.icns"
+xcrun swift scripts/CompactIcon.swift "$app/Contents/Resources/Baylet.icns"
 # Allow a developer to use an existing local Developer ID identity without
 # exporting any certificate, account password or private key to GitHub.
 if [[ -n "${BAYLET_SIGN_IDENTITY:-}" ]]; then
@@ -52,7 +53,7 @@ codesign --verify --all-architectures --strict --verbose=2 "$app"
 for arch in "${archs[@]}"; do
     xcrun otool -arch "$arch" -L "$exe" | awk 'NR>1 && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\/Library\// {print "Unexpected runtime dependency", $1; bad=1} END {exit bad}'
 done
-ditto -c -k --keepParent --sequesterRsrc "$app" "$stage/Baylet.zip"
+ditto -c -k --keepParent --norsrc --zlibCompressionLevel 9 "$app" "$stage/Baylet.zip"
 # Only replace reproducible build products from this script.
 if [[ -e dist/Baylet.app ]]; then
     if [[ "$(plutil -extract CFBundleIdentifier raw dist/Baylet.app/Contents/Info.plist)" != "io.github.FIERsity.Baylet" ]]; then

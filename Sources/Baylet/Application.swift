@@ -15,12 +15,12 @@ final class Application: NSObject, NSApplicationDelegate {
     private var releaseWatch: Timer?
     private var gesture: DragIntent?
     private var dragBoard: NSPasteboard { NSPasteboard(name: .drag) }
-    private var edge: Edge { defaults.string(forKey: "edge") == "left" ? .left : .right }
+    private let preferences = ShelfPreferences(defaults: .standard)
+    private var settings: SettingsWindow?
     private var usingDialogs = false
     private var copyActivity: CopyActivity?
     private var quittingAfterCopy = false
     private var refreshTask: Task<Void, Never>?
-    private var removeAfterCopy: Bool { defaults.bool(forKey: "removeAfterCopy") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -45,20 +45,26 @@ final class Application: NSObject, NSApplicationDelegate {
             button.action = #selector(statusClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        popover.isGrid = preferences.grid
+        popover.gridChanged = { [weak self] grid in
+            self?.preferences.grid = grid
+            self?.refreshSettings()
+        }
+        popover.showSettings = { [weak self] in self?.openSettings() }
         popover.didClose = { [weak self] in self?.syncEdges() }
         popover.showOptions = { [weak self] button in self?.options(button) }
         popover.choose = { [weak self] in self?.choose() }
         popover.relayout = { [weak self] in self?.render() }
         popover.remove = { [weak self] ids in self?.remove(ids) }
         popover.didCopy = { [weak self] ids in
-            if self?.removeAfterCopy == true { self?.remove(ids) }
+            if self?.preferences.removeAfterCopy == true { self?.remove(ids) }
         }
         popover.undoRemoval = { [weak self] in self?.undoLastRemoval() }
         popover.repair = { [weak self] in self?.locate($0) }
         popover.keepCopy = { [weak self] in self?.chooseCopyFolder($0) }
         popover.drop.receive = { [weak self] urls in self?.add(urls) ?? false }
         shortcut.press = { [weak self] in self?.toggle() }
-        if defaults.bool(forKey: "shortcut") { configureShortcut(true) }
+        if preferences.shortcut { configureShortcut(true) }
         rebuild()
         NotificationCenter.default.addObserver(self, selector: #selector(rebuild),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -97,14 +103,20 @@ final class Application: NSObject, NSApplicationDelegate {
         edges.forEach { $0.panel.orderOut(nil) }
         edges = []
         let screens = NSScreen.screens
+        let mode = preferences.edge
+        popover.bothEdges = mode == .both
         for screen in screens {
             let neighbors = screens.filter { $0 !== screen }.map(\.frame)
-            let bands = edge.activationBands(screen: screen.frame, visible: screen.visibleFrame, others: neighbors)
-            guard let band = bands.first else { continue }
-            let side = EdgeShelf(screen: screen, edge: edge, band: band, additional: Array(bands.dropFirst()))
-            side.clicked = { [weak self, weak side] in self?.show(on: side) }
-            side.received = { [weak self] in self?.add($0) ?? false }
-            edges.append(side)
+            for edge in mode.enabledEdges {
+                let bands = edge.activationBands(screen: screen.frame, visible: screen.visibleFrame, others: neighbors)
+                guard let band = bands.first else { continue }
+                let side = EdgeShelf(screen: screen, edge: edge, band: band,
+                                     additional: Array(bands.dropFirst()), height: preferences.height)
+                side.clicked = { [weak self, weak side] in self?.show(on: side) }
+                side.options = { [weak self] in self?.options($0) }
+                side.received = { [weak self] in self?.add($0) ?? false }
+                edges.append(side)
+            }
         }
         syncEdges()
     }
@@ -156,7 +168,7 @@ final class Application: NSObject, NSApplicationDelegate {
             } else {
                 evidence = board.availableType(from: [.fileURL]) == nil ? .unsupported : .files
             }
-            if let area = intent.receiver(near: band, edge: edge, evidence: evidence) {
+            if let area = intent.receiver(near: band, edge: side.edge, evidence: evidence) {
                 side.arm(in: area)
             } else {
                 side.disarm()
@@ -200,7 +212,7 @@ final class Application: NSObject, NSApplicationDelegate {
     private func show(on side: EdgeShelf?) {
         guard !usingDialogs, !popover.isExporting else { return }
         stopWatching()
-        current = side ?? edges.first(where: { $0.screen.frame.contains(NSEvent.mouseLocation) }) ?? edges.first
+        current = side ?? EdgeShelf.nearest(in: edges, to: NSEvent.mouseLocation)
         render()
         refreshInBackground()
     }
@@ -226,9 +238,12 @@ final class Application: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func render() {
+    private func render(activate: Bool = true) {
         guard let screen = current?.screen ?? NSScreen.main else { return }
-        popover.present(shelf.entries, on: screen, at: current?.anchor ?? screen.visibleFrame.midY, edge: edge)
+        let anchor = current?.anchor ?? preferences.height.anchor(in: screen.visibleFrame)
+        let edge = current?.edge ?? (preferences.edge == .left ? .left : .right)
+        if activate { popover.present(shelf.entries, on: screen, at: anchor, edge: edge) }
+        else { popover.layoutContent(shelf.entries, on: screen, at: anchor, edge: edge) }
         syncEdges()
     }
 
@@ -274,10 +289,15 @@ final class Application: NSObject, NSApplicationDelegate {
         }
         menu.action("清空暂存区…", self, #selector(clearShelf), symbol: "minus.circle", enabled: !shelf.entries.isEmpty)
         menu.addItem(.separator())
-        menu.action("拖出成功后移除记录", self, #selector(toggleRemoveAfterCopy), checked: removeAfterCopy)
-        menu.action("停靠在左侧", self, #selector(changeEdge), checked: edge == .left)
-        menu.action("快捷键  ⌃⌥B", self, #selector(toggleShortcut), checked: defaults.bool(forKey: "shortcut"))
-        menu.action("登录时启动", self, #selector(toggleLogin), checked: SMAppService.mainApp.status == .enabled)
+        let location = menu.addItem(withTitle: "停靠位置", action: nil, keyEquivalent: "")
+        location.image = symbol("rectangle.split.3x1", "停靠位置")
+        let choices = NSMenu()
+        for mode in EdgeMode.allCases {
+            let item = choices.action(mode.title, self, #selector(changeEdge(_:)), checked: preferences.edge == mode)
+            item.representedObject = mode.rawValue
+        }
+        location.submenu = choices
+        menu.action("设置…", self, #selector(openSettings), symbol: "gearshape").keyEquivalent = ","
         menu.addItem(.separator())
         menu.action("退出 Baylet", self, #selector(quit), symbol: "power")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY : 0), in: button)
@@ -287,10 +307,6 @@ final class Application: NSObject, NSApplicationDelegate {
         guard !usingDialogs, !popover.isExporting else { return }
         if !popover.isVisible { show(on: nil) }
         popover.showSearch()
-    }
-
-    @objc private func toggleRemoveAfterCopy() {
-        defaults.set(!removeAfterCopy, forKey: "removeAfterCopy")
     }
 
     @objc private func undoLastRemoval() {
@@ -410,24 +426,77 @@ final class Application: NSObject, NSApplicationDelegate {
         if accepted, add(panel.urls), !popover.isVisible { show(on: nil) }
     }
 
-    @objc private func changeEdge() {
-        defaults.set(edge == .right ? "left" : "right", forKey: "edge")
-        rebuild()
+    @objc private func changeEdge(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let mode = EdgeMode(rawValue: raw) else { return }
+        apply(.edge(mode))
     }
-    @objc private func toggleShortcut() { configureShortcut(!defaults.bool(forKey: "shortcut")) }
+
+    @objc private func openSettings() {
+        guard !usingDialogs, !popover.isExporting else { return }
+        stopWatching()
+        popover.dismiss()
+        if settings == nil {
+            let window = SettingsWindow()
+            window.onFocus = { [weak self] in self?.refreshSettings() }
+            window.pane.onChange = { [weak self] in self?.apply($0) }
+            settings = window
+        }
+        refreshSettings()
+        NSApp.activate()
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
+    private func refreshSettings() {
+        guard let settings else { return }
+        let login: LoginState = switch SMAppService.mainApp.status {
+        case .enabled: .on
+        case .requiresApproval: .needsApproval
+        default: .off
+        }
+        settings.pane.refresh(preferences, login: login)
+    }
+
+    private func apply(_ change: SettingsChange) {
+        defer { refreshSettings() }
+        guard !popover.isExporting, !usingDialogs else { return }
+        switch change {
+        case .edge(let mode):
+            guard mode != preferences.edge else { return }
+            preferences.edge = mode
+            rebuild()
+        case .height(let height):
+            guard height != preferences.height else { return }
+            preferences.height = height
+            rebuild()
+        case .grid(let grid):
+            preferences.grid = grid
+            popover.isGrid = grid
+            if popover.isVisible { render(activate: false) }
+        case .removeAfterCopy(let enabled):
+            preferences.removeAfterCopy = enabled
+        case .shortcut(let enabled):
+            configureShortcut(enabled)
+        case .login(let enabled):
+            configureLogin(enabled)
+        }
+    }
+
     private func configureShortcut(_ on: Bool) {
         let ok = shortcut.setEnabled(on)
-        defaults.set(on && ok, forKey: "shortcut")
+        preferences.shortcut = on && ok
         if !ok { warn("无法启用快捷键", "⌃⌥B 可能被占用，仍可从菜单栏打开暂存区。") }
     }
-    @objc private func toggleLogin() {
+
+    private func configureLogin(_ on: Bool) {
         do {
             let service = SMAppService.mainApp
-            if service.status == .enabled { try service.unregister() }
-            else if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-            else { try service.register() }
+            if on {
+                if service.status == .notRegistered || service.status == .notFound { try service.register() }
+                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            } else if service.status == .enabled { try service.unregister() }
         } catch { fail(error) }
     }
+
     @objc private func quit() { NSApp.terminate(nil) }
     private func fail(_ error: Error) {
         DispatchQueue.main.async { [weak self] in self?.warn("Baylet 未能完成操作", error.localizedDescription) }

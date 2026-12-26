@@ -19,9 +19,16 @@ enum InstallationCheck {
         try shelf.add([file])
         let restored = try Shelf(directory: folder)
         let panel = ShelfPanel()
-        panel.layoutContent(restored.entries, on: screen, at: screen.visibleFrame.midY, edge: .right)
-        panel.drop.layoutSubtreeIfNeeded()
-        guard panel.fileList.numberOfItems(inSection: 0) == 1,
+        panel.bothEdges = true
+        for edge in EdgeMode.both.enabledEdges {
+            panel.layoutContent(restored.entries, on: screen, at: screen.visibleFrame.midY, edge: edge)
+            panel.drop.layoutSubtreeIfNeeded()
+            guard panel.fileList.numberOfItems(inSection: 0) == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        let settings = SettingsWindow()
+        settings.pane.refresh(ShelfPreferences(defaults: .standard), login: .off)
+        settings.pane.layoutSubtreeIfNeeded()
+        guard settings.pane.choices.filter(\.selected).count == 1,
               let output = ExportBatch(restored.entries)?.files.first,
               try Data(contentsOf: output) == data else { throw CocoaError(.fileReadCorruptFile) }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
