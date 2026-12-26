@@ -14,6 +14,8 @@ swift test -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 
 The default package contains both arm64 and x86_64. Set <code>BAYLET_ARCHS=native</code> for a native-only local build. Set <code>BAYLET_SIGN_IDENTITY</code> only if you have a local Developer ID identity. The app requires no third-party runtime libraries.
 
+If the checkout lives in a synced folder, Finder can add metadata to an unpacked app and invalidate its signature. Set <code>BAYLET_BUILD_DIR</code> and <code>BAYLET_DIST_DIR</code> to separate, local, unsynced directories before packaging. Use that distribution directory for the installation check and the release files as well.
+
 The test helper uses a dedicated named pasteboard and temporary files. It is excluded from the app bundle. To try a build, quit an existing copy first. Regular launches share the same local shelf. The installation check uses temporary data and does not open the production shelf.
 
 ## Before a pull request

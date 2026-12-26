@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=26.0
 build_dir="${BAYLET_BUILD_DIR:-$PWD/.build}"
-mkdir -p "$build_dir"
+dist="${BAYLET_DIST_DIR:-$PWD/dist}"
+mkdir -p "$build_dir" "$dist"
+dist="$(cd "$dist" && pwd -P)"
 # Build architecture slices separately so contributors can cross-compile
 # a universal app on either Apple silicon or Intel without a project file.
 case "${BAYLET_ARCHS:-universal}" in
@@ -21,7 +23,7 @@ done
 stage="$(mktemp -d "$build_dir/package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Baylet.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/Baylet.iconset" dist
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/Baylet.iconset"
 cp Resources/Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 exe="$app/Contents/MacOS/Baylet"
@@ -55,13 +57,13 @@ for arch in "${archs[@]}"; do
 done
 ditto -c -k --keepParent --norsrc --zlibCompressionLevel 9 "$app" "$stage/Baylet.zip"
 # Only replace reproducible build products from this script.
-if [[ -e dist/Baylet.app ]]; then
-    if [[ "$(plutil -extract CFBundleIdentifier raw dist/Baylet.app/Contents/Info.plist)" != "io.github.FIERsity.Baylet" ]]; then
+if [[ -e "$dist/Baylet.app" ]]; then
+    if [[ "$(plutil -extract CFBundleIdentifier raw "$dist/Baylet.app/Contents/Info.plist")" != "io.github.FIERsity.Baylet" ]]; then
         echo "Unexpected existing bundle. Preserving it." >&2
         exit 1
     fi
-    mv dist/Baylet.app "$stage/previous.app"
+    mv "$dist/Baylet.app" "$stage/previous.app"
 fi
-mv "$app" dist/Baylet.app
-mv "$stage/Baylet.zip" dist/Baylet.zip
-printf 'Ready: %s/dist/Baylet.app\n' "$PWD"
+mv "$app" "$dist/Baylet.app"
+mv "$stage/Baylet.zip" "$dist/Baylet.zip"
+printf 'Ready: %s/Baylet.app\n' "$dist"
