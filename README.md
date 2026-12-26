@@ -1,119 +1,26 @@
-<div align="center">
-  <img src="docs/design/icon.png" width="96" alt="Baylet">
-  <h1>Baylet · 小泊</h1>
-  <p>把文件拖到屏幕边缘，换个窗口，再一起带走。</p>
-</div>
+<p align="center"><img src="docs/design/icon.png" width="88" alt=""></p>
+<h1 align="center">Baylet · 小泊</h1>
+<p align="center">Mac 屏幕边缘的文件暂存区。把文件拖进来，换个窗口，再一起拖出去。</p>
+<p align="center">
+  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.4.0/Baylet-0.4.0-universal.dmg"><strong>下载 macOS 版</strong></a> ·
+  <a href="https://github.com/FIERsity/Baylet/releases/download/v0.4.0/Baylet-0.4.0-universal.zip">ZIP</a> ·
+  <a href="README.en.md">English</a>
+</p>
 
-[English](README.en.md) · [MIT 许可](LICENSE) · [参与开发](CONTRIBUTING.md)
+![Baylet 收起、拖入和展开时的样子](docs/design/native.png)
 
-Baylet 是一款开源的原生 macOS 菜单栏工具。适用于 macOS 26 及以上的 Apple 芯片 Mac 和兼容的 Intel Mac。运行时只用系统框架。
+## 使用
 
-**[下载 Baylet 0.3.1 安装镜像](https://github.com/FIERsity/Baylet/releases/download/v0.3.1/Baylet-0.3.1-universal.dmg)** · [ZIP 备选](https://github.com/FIERsity/Baylet/releases/download/v0.3.1/Baylet-0.3.1-universal.zip) · [发布说明](https://github.com/FIERsity/Baylet/releases/tag/v0.3.1)
+1. 从访达把文件或文件夹拖到屏幕边缘，玻璃球出现时松手。
+2. 点按边缘的小弧线展开暂存区。按 ⌘F 查找，按空格预览。
+3. 把选中的文件拖到目标窗口，或拖动「暂存区」标题一次带走全部文件。
+
+Baylet 默认只记录文件位置。关闭应用后记录仍会保留，清空暂存区不会删除原件。
+
+右键点按菜单栏的托盘图标，打开**设置**，可选择左侧、右侧或两侧同时停靠，调整高度、切换列表与网格，或启用全局快捷键 ⌃⌥B。
 
 ## 安装
 
-1. 从上方链接下载文件名含 universal 的 DMG 或 ZIP。页面底部的 Source code 是源码。
-2. 如果旧版正在运行，先从菜单栏退出。打开 DMG，把 Baylet 拖入「应用程序」，再推出安装镜像。如果下载了 ZIP，解压后把 Baylet 移到「应用程序」。
-3. 从「应用程序」打开 Baylet。**使用时不需要 Xcode、命令行开发工具或 Python。**
+支持 macOS 26 及以上的 Apple 芯片和 Intel Mac，无需 Xcode。打开 DMG，把 Baylet 拖入「应用程序」。当前版本尚未通过 Apple 公证，首次打开请参阅[安装说明](docs/installation.md)。
 
-**Apple 芯片兼容性。** 通用版包含原生 arm64 代码，正常使用不需要 Rosetta。若曾主动以 Intel 模式运行而看到 macOS 28 的兼容性通知，可在访达的「显示简介」中核对应用种类。若有「使用 Rosetta 打开」选项，请保持关闭。详见 [Apple 的 Rosetta 说明](https://support.apple.com/zh-cn/102527)。
-
-**首次打开提示。** 0.3.1 使用本机临时签名，未做 Apple Developer ID 签名和公证。Gatekeeper 默认分发评估未通过。GitHub 的 Verified 标记用于核对[安装包校验清单](releases/v0.3.1/SHA256SUMS)对应的提交。它无法代替 Apple 的分发签名。
-
-如果系统提示无法验证开发者，请先核对来源和校验值。确认可信后，可按 [Apple 官方说明](https://support.apple.com/zh-cn/102445) 在尝试打开后前往「系统设置」→「隐私与安全性」→「仍要打开」。如果文件损坏、校验值不符或系统报告恶意软件，请停止安装。
-
-<details>
-<summary>核对下载文件的 SHA-256</summary>
-
-在发布页打开已验证提交中的校验清单。打开「终端」，输入 <code>shasum -a 256 </code>，留一个空格，将已下载的 DMG 或 ZIP 拖进终端，再按回车。将输出与清单中同名文件的完整校验值比对。
-
-</details>
-
-![收起、拖入和展开](docs/design/native.png)
-
-图中使用应用的原生控件、测试文件与示例背景。日常使用时，玻璃材质会随桌面与系统设置变化。文件夹颜色和文档图标由这台 Mac 决定。
-
-## 开始使用
-
-1. 打开 Baylet。第一次会出现空暂存区。以后可以点菜单栏的托盘图标打开，右键图标或点面板里的省略号查看选项。
-2. 从访达拖动文件或文件夹到屏幕右边缘，避开热角。出现玻璃球后松手。也可以选择「添加文件或文件夹…」。
-3. 暂存区有文件时，屏幕边缘会露出一段玻璃弧线。靠近可查看数量，点按展开。默认使用列表，也可切换到图标网格。
-4. 将所选项目拖到目标窗口。想整组带走时，直接拖动面板标题「暂存区」或叠层图标。遇到不可用项目时，整组拖出会暂停，避免漏掉文件。
-
-默认停靠右侧，可在菜单里改到左侧。多屏时会避开相邻显示器的衔接部分和侧边程序坞。只有文件靠近接收区才有一次约 0.17 秒的显现动效，遵循系统的「减少动态效果」。
-
-## 文件会放在哪里
-
-**一般暂存只记位置。** 原文件保留在原处，Baylet 通过本地文件书签重新找到它。重复拖入同一文件会将它移到前面。暂存记录在重启后保留，原件的新内容也能直接取用。原件被删除、磁盘断开或失去访问权限时，记录可能不可用。恢复原件后可重新展开，也可右键选择「重新定位原件…」。
-
-**需要保留某一版时，可以右键选择「保留独立副本…」。** 选定一个文件夹后，Baylet 会在那里创建一份带「副本」字样的文件，并将这条暂存记录指向它。遇到同名内容会自动编号。现有文件不会被覆盖。普通文件一次处理一项，文件夹、替身和符号链接仍使用位置引用。复制过程中可以取消。复制结束前若已移除或重新定位记录，Baylet 会保留已保存的副本，并尊重对记录的最新操作。
-
-**移除记录不会删除原件或独立副本。** 拖出时，Baylet 提供当前文件的 URL 并请求复制。默认保留暂存记录。开启「拖出成功后移除记录」后，只有接收方返回复制成功，才移除这一批记录。这个回执无法保证后续网络上传成功。
-
-## 查找与操作
-
-![同名文件、图标网格和深色模式](docs/design/native-views.png)
-
-同名文件会标出能区分它们的上级文件夹。将指针停在某一项上可查看完整路径。
-
-| 操作 | 方式 |
-| --- | --- |
-| 查找 | ⌘F 或菜单「查找暂存项目…」。可用空格组合文件名、扩展名和所在文件夹名。↓ 或回车选中第一项 |
-| 切换显示 | ⌘2 列表、⌘1 网格 |
-| 多选、全选 | ⌘ 点按、⇧ 点按、⌘A。查找框获得焦点时 ⌘A 选择文字，焦点回到文件后只全选当前结果 |
-| 全部拖出 | 拖动面板标题或叠层图标，点按标题可全选 |
-| 预览、打开 | 空格快速查看，双击或回车打开 |
-| 在访达中显示 | ⌘R 或右键菜单 |
-| 移除记录 | Delete 或右键菜单 |
-| 撤销最近一次移除或清空 | ⌘Z 或菜单「撤销上次移除」。退出后不保留撤销历史 |
-| 收起 | Esc、⌘W、点按外部，或移出面板后稍候。查找中按一次 Esc 退出查找，再按一次收起 |
-| 全局显示或收起 | 在菜单中启用 ⌃⌥B，默认关闭 |
-
-## 隐私和范围
-
-- 本地索引位于 <code>~/Library/Application Support/Baylet/shelf-v1.json</code>，包含文件路径和书签，采用原子写入。请勿提交或分享索引。旧版记录会在成功解析后更新，失联的记录仍可手动修复。
-- 使用本地非沙盒构建。应用不主动联网，不读取通用剪贴板。查找仅匹配索引中的名称，不检索文件正文，也不保存查找历史。
-- 使用系统拖放和文件图标。图片、视频缩略图及按空格时的预览由系统生成。选择云端文件时，云盘服务可能需要先下载原件。
-- 只接收提供本地文件 URL 并允许复制的拖放。纯文本、网页链接以及落下后才生成的文件暂未支持。
-- 当前独立副本功能面向普通资料文件，复制数据与扩展属性，使用新的文件权限。请保留需要完整权限、特殊属性或可执行状态的原件。
-
-## 从源码构建（仅开发者）
-
-开发使用 macOS 26+、Xcode 26+ 和 Swift 6.2+。可以在 Xcode 中打开 <code>Package.swift</code>。在图形登录会话中执行以下命令即可构建并运行自检。
-
-~~~sh
-swift test
-./scripts/package.sh
-./scripts/check-runtime.sh "$PWD/dist/Baylet.app"
-open dist/Baylet.app
-~~~
-
-默认生成包含 arm64、x86_64 的通用版 <code>dist/Baylet.app</code> 及 <code>dist/Baylet.zip</code>。指定 <code>BAYLET_ARCHS=native</code> 可只构建本机架构。打包脚本会移除调试路径并检查动态库依赖。若本机已有 Developer ID，可用 <code>BAYLET_SIGN_IDENTITY</code> 指定本机身份。Apple 公证需要另行完成。
-
-安装包自检使用临时文件，验证文件书签、暂存区布局和拖出数据。在测试进程中禁止访问常用 Xcode 和开发工具路径。脚本只运行本机原生架构，不会主动开启 Rosetta。该测试不修改系统安全设置，也不能代替 Gatekeeper 分发评估。
-
-### 制作发布包
-
-只有制作 DMG 需要 Python 3.10+ 及下列打包工具。应用和运行时均不依赖它们。
-
-~~~sh
-python3 -m venv .build/dmg-venv
-source .build/dmg-venv/bin/activate
-python3 -m pip install -r scripts/dmg-requirements.txt
-./scripts/distribute.sh
-~~~
-
-安装镜像、ZIP 与校验清单保存在 <code>dist/release</code>。清单记录本次实际发布的文件。重新生成磁盘镜像会得到新的文件，发布前应重新核对校验值。
-
-### 结构与验证
-
-- <code>Sources/ShelfCore</code> 管理文件书签、记录恢复、独立副本和多屏几何。
-- <code>Sources/Baylet</code> 实现菜单栏、玻璃界面、查找、拖放与快速查看。
-- <code>Tests</code> 使用临时文件。拖放测试使用专用粘贴板和独立进程，辅助程序不会放入应用包。
-- 在 Apple 芯片 Mac 上以独立配置实测了访达拖入、列表单项拖回、标题整组拖回、旧记录迁移和成功后移除记录。原件与目标副本逐字节一致。多屏目前只做了几何测试。全屏空间、浏览器上传及其他应用的接收行为仍需在对应环境验收。
-
-[早期流程概念](docs/design/flow.png) · [收起状态探索](docs/design/rest.png) · [展开状态探索](docs/design/views.png)
-
-## 开源许可
-
-项目源码与构建脚本采用 [MIT 许可证](LICENSE)。欢迎使用、修改和分发，分发时请保留版权和许可声明。界面示例中的系统控件、应用名称和第三方文件图标归各自权利人所有。
+[使用指南](docs/guide.md) · [更新记录](https://github.com/FIERsity/Baylet/releases) · [参与开发](CONTRIBUTING.md) · [MIT 许可](LICENSE)

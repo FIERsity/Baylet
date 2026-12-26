@@ -12,6 +12,8 @@ swift test -Xswiftc -warnings-as-errors -Xswiftc -strict-concurrency=complete
 ./scripts/check-runtime.sh "$PWD/dist/Baylet.app"
 ~~~
 
+The default package contains both arm64 and x86_64. Set <code>BAYLET_ARCHS=native</code> for a native-only local build. Set <code>BAYLET_SIGN_IDENTITY</code> only if you have a local Developer ID identity. The app requires no third-party runtime libraries.
+
 The test helper uses a dedicated named pasteboard and temporary files. It is excluded from the app bundle. To try a build, quit an existing copy first. Regular launches share the same local shelf. The installation check uses temporary data and does not open the production shelf.
 
 ## Before a pull request
@@ -40,3 +42,11 @@ Verify both archives before publishing. Changes to an archive require a new chec
 The repository owner can start **Sign release checksums** manually on <code>main</code> after uploading the DMG, ZIP and SHA256SUMS to a draft that targets the current commit. Use the numeric release ID. The job downloads the three draft assets, checks GitHub's digests, recomputes both SHA-256 values and compares the full manifest. It never runs the downloads. The job uses GitHub's commit API to add just the matching manifest.
 
 Before publication, verify the new commit's signature and its parent, confirm the release assets still match, and target the signed commit. The workflow does not publish releases or use Apple signing credentials. Only test the Intel slice on an Intel Mac. Forcing it on Apple silicon may trigger a Rosetta compatibility notification.
+
+## Project layout
+
+- <code>Sources/ShelfCore</code> manages bookmarks, persistence, independent copies and screen geometry.
+- <code>Sources/Baylet</code> implements the menu bar app, settings, file views and drag sessions.
+- <code>Tests</code> contains automated checks and the isolated pasteboard peer.
+
+Source code and build scripts use the [MIT License](LICENSE). Screenshots use sample files and native controls. The respective owners retain rights to their app names and icons.
