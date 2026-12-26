@@ -4,7 +4,26 @@
   <p>把文件拖到屏幕边缘，换个窗口，再一起带走。</p>
 </div>
 
-Baylet 是一款原生 macOS 菜单栏工具。v0.3.0 为本地预览版，使用 Swift 6、AppKit、Liquid Glass 和 Quick Look，无第三方依赖。
+Baylet 是一款原生 macOS 菜单栏工具。适用于 macOS 26 及以上的 Apple 芯片 Mac 和兼容的 Intel Mac。运行时只用系统框架。
+
+**[下载 Baylet 0.3.1 安装镜像](https://github.com/FIERsity/Baylet/releases/download/v0.3.1/Baylet-0.3.1-universal.dmg)** · [ZIP 备选](https://github.com/FIERsity/Baylet/releases/download/v0.3.1/Baylet-0.3.1-universal.zip) · [发布说明](https://github.com/FIERsity/Baylet/releases/tag/v0.3.1)
+
+## 安装
+
+1. 用有仓库访问权的账号登录 GitHub。下载文件名含 universal 的 DMG 或 ZIP。页面底部的 Source code 是源码。
+2. 如果旧版正在运行，先从菜单栏退出。打开 DMG，把 Baylet 拖入「应用程序」，再推出安装镜像。如果下载了 ZIP，解压后把 Baylet 移到「应用程序」。
+3. 从「应用程序」打开 Baylet。**使用时不需要 Xcode、命令行开发工具或 Python。**
+
+**首次打开提示。** 0.3.1 使用本机临时签名，未做 Apple Developer ID 签名和公证。Gatekeeper 默认分发评估未通过。GitHub 的 Verified 标记用于核对[安装包校验清单](releases/v0.3.1/SHA256SUMS)对应的提交。它无法代替 Apple 的分发签名。
+
+如果系统提示无法验证开发者，请先核对来源和校验值。确认可信后，可按 [Apple 官方说明](https://support.apple.com/zh-cn/102445) 在尝试打开后前往「系统设置」→「隐私与安全性」→「仍要打开」。如果文件损坏、校验值不符或系统报告恶意软件，请停止安装。
+
+<details>
+<summary>核对下载文件的 SHA-256</summary>
+
+在发布页打开已验证提交中的校验清单。打开「终端」，输入 <code>shasum -a 256 </code>，留一个空格，将已下载的 DMG 或 ZIP 拖进终端，再按回车。将输出与清单中同名文件的完整校验值比对。
+
+</details>
 
 ![收起、拖入和展开](docs/design/native.png)
 
@@ -54,17 +73,35 @@ Baylet 是一款原生 macOS 菜单栏工具。v0.3.0 为本地预览版，使�
 - 只接收提供本地文件 URL 并允许复制的拖放。纯文本、网页链接以及落下后才生成的文件暂未支持。
 - 当前独立副本功能面向普通资料文件，复制数据与扩展属性，使用新的文件权限。请保留需要完整权限、特殊属性或可执行状态的原件。
 
-## 构建与测试
+## 从源码构建（仅开发者）
 
-需要 macOS 26 或更高版本、Xcode 26 或更高版本及 Swift 6.2+。可在 Xcode 中直接打开 <code>Package.swift</code>。在图形登录会话中执行以下命令。
+开发使用 macOS 26+、Xcode 26+ 和 Swift 6.2+。可以在 Xcode 中打开 <code>Package.swift</code>。在图形登录会话中执行以下命令即可构建并运行自检。
 
 ~~~sh
 swift test
 ./scripts/package.sh
+./scripts/check-runtime.sh "$PWD/dist/Baylet.app"
 open dist/Baylet.app
 ~~~
 
-脚本生成当前 Mac 架构的 <code>dist/Baylet.app</code> 和 <code>dist/Baylet.zip</code>。预览包使用 ad hoc 签名，未做 Developer ID 签名或 Apple 公证。登录时启动为可选项，建议先将应用放在固定位置。
+默认生成包含 arm64、x86_64 的通用版 <code>dist/Baylet.app</code> 及 <code>dist/Baylet.zip</code>。指定 <code>BAYLET_ARCHS=native</code> 可只构建本机架构。打包脚本会移除调试路径并检查动态库依赖。若本机已有 Developer ID，可用 <code>BAYLET_SIGN_IDENTITY</code> 指定本机身份。Apple 公证需要另行完成。
+
+安装包自检使用临时文件，验证文件书签、暂存区布局和拖出数据。在测试进程中禁止访问常用 Xcode 和开发工具路径。有 Rosetta 的 Apple 芯片 Mac 还会执行 Intel 架构自检。该测试不修改系统安全设置，也不能代替 Gatekeeper 分发评估。
+
+### 制作发布包
+
+只有制作 DMG 需要 Python 3.10+ 及下列打包工具。应用和运行时均不依赖它们。
+
+~~~sh
+python3 -m venv .build/dmg-venv
+source .build/dmg-venv/bin/activate
+python3 -m pip install -r scripts/dmg-requirements.txt
+./scripts/distribute.sh
+~~~
+
+安装镜像、ZIP 与校验清单保存在 <code>dist/release</code>。清单记录本次实际发布的文件。重新生成磁盘镜像会得到新的文件，发布前应重新核对校验值。
+
+### 结构与验证
 
 - <code>Sources/ShelfCore</code> 管理文件书签、记录恢复、独立副本和多屏几何。
 - <code>Sources/Baylet</code> 实现菜单栏、玻璃界面、查找、拖放与快速查看。
