@@ -44,7 +44,11 @@ public enum Edge: String, Sendable {
         return CGRect(x: x, y: y, width: w, height: h).integral
     }
 
-    /// Keep the original pointer in the destination when switching to the bubble.
+    public func receiver(in band: CGRect) -> CGRect {
+        CGRect(x: self == .right ? band.maxX - 150 : band.minX, y: band.minY, width: 150, height: band.height)
+    }
+
+    /// Anchor the visible orb at the pointer, leaving room for the caption.
     public func bubble(in usable: CGRect, band: CGRect, at y: CGFloat) -> CGRect {
         let center = min(max(y.rounded(), usable.minY + 99), usable.maxY - 69)
         let x = self == .right ? band.maxX - 150 : band.minX

@@ -1,6 +1,5 @@
 import AppKit
 import QuickLookThumbnailing
-import UniformTypeIdentifiers
 import ShelfCore
 
 @MainActor
@@ -31,7 +30,7 @@ class FloatingPanel: NSPanel {
                    backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = keys
+        hasShadow = false
         isReleasedWhenClosed = false
         isFloatingPanel = true
         hidesOnDeactivate = false
@@ -49,40 +48,59 @@ class FloatingPanel: NSPanel {
 final class FileIcon: NSView {
     private let content = NSImageView()
     private var request: QLThumbnailGenerator.Request?
-    private let side: CGFloat
+    private var side: CGFloat
+    private var photo = false
 
-    init(url: URL?, side: CGFloat) {
+    init(preview: FilePreview?, side: CGFloat) {
         self.side = side
         super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
         content.frame = bounds
         content.imageScaling = .scaleProportionallyUpOrDown
         addSubview(content)
         setAccessibilityElement(false)
-        guard let url else {
+        guard let preview else {
+            content.image = symbol("doc", "文件")
+            content.contentTintColor = .tertiaryLabelColor
+            return
+        }
+        guard let url = preview.facts.url else {
             content.image = symbol("questionmark.folder", "原件不可用")
             content.contentTintColor = .secondaryLabelColor
             return
         }
-        // A page of miniature text is hard to distinguish from a blank sheet.
-        // Keep Finder's file-type icons for documents and folders.
-        content.image = NSWorkspace.shared.icon(forFile: url.path)
-        guard !url.hasDirectoryPath, let type = UTType(filenameExtension: url.pathExtension),
-              type.conforms(to: .image) || type.conforms(to: .movie) else { return }
-        let job = QLThumbnailGenerator.Request(fileAt: url, size: frame.size,
+        if let image = preview.facts.icon { content.image = NSImage(cgImage: image, size: .zero) }
+        guard preview.facts.thumbnail else { return }
+        if let thumbnail = preview.thumbnail {
+            showPhoto(NSImage(cgImage: thumbnail, size: .zero))
+            return
+        }
+        let job = QLThumbnailGenerator.Request(fileAt: url, size: NSSize(width: 54, height: 54),
                                               scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               representationTypes: .thumbnail)
         request = job
-        QLThumbnailGenerator.shared.generateBestRepresentation(for: job) { [weak self] result, _ in
-            let preview = result?.cgImage
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: job) { [weak self, weak preview] result, _ in
+            let image = result?.cgImage
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.request = nil
-                if let preview { self.showPhoto(NSImage(cgImage: preview, size: .zero)) }
+                if let image {
+                    preview?.thumbnail = image
+                    self.showPhoto(NSImage(cgImage: image, size: .zero))
+                }
             }
         }
     }
 
+    func resize(to size: CGFloat) {
+        guard size != side else { return }
+        side = size
+        frame.size = NSSize(width: size, height: size)
+        if photo, let image = content.image { showPhoto(image) }
+        else { content.frame = bounds }
+    }
+
     private func showPhoto(_ image: NSImage) {
+        photo = true
         let largest = max(image.size.width, image.size.height)
         guard largest > 0 else { return }
         let size = NSSize(width: ceil(image.size.width * side / largest),
@@ -116,6 +134,7 @@ enum Files {
 /// Only negotiate a copy for Finder-style file URLs. Never ask a source to delete its file.
 class DropSurface: FlippedView {
     var enter: ((NSPoint) -> Void)?
+    var move: ((NSPoint) -> Void)?
     var leave: (() -> Void)?
     var receive: (([URL]) -> Bool)?
 
@@ -148,10 +167,12 @@ class DropSurface: FlippedView {
             clear(sender.draggingSequenceNumber)
             return []
         }
+        let point = sender.draggingDestinationWindow?.convertPoint(toScreen: sender.draggingLocation)
         if activeSequence != sender.draggingSequenceNumber {
             activeSequence = sender.draggingSequenceNumber
-            let point = sender.draggingDestinationWindow?.convertPoint(toScreen: sender.draggingLocation)
             enter?(point ?? NSEvent.mouseLocation)
+        } else {
+            move?(point ?? NSEvent.mouseLocation)
         }
         return .copy
     }

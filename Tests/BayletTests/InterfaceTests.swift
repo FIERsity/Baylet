@@ -144,6 +144,47 @@ final class InterfaceTests: XCTestCase {
         XCTAssertGreaterThan(panel.flow.collectionViewContentSize.height, panel.frame.height)
     }
 
+    @MainActor func testRetilingKeepsTheCurrentFileVisibleAndLabelsPaired() async throws {
+        let (screen, dir, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let shelf = try Shelf(directory: dir)
+        let files = try (1...51).map { i in
+            let url = dir.appendingPathComponent("Item \(i).txt")
+            try Data("Record \(i)".utf8).write(to: url)
+            return url
+        }
+        try shelf.add(files)
+        let panel = ShelfPanel()
+        panel.alphaValue = 0
+        defer { panel.dismiss(animated: false) }
+        let list = panel.fileList
+        panel.present(shelf.entries, on: screen, at: screen.visibleFrame.midY, edge: .right)
+        for index in [18, 33, 12, 0, 21, 3] {
+            let path = IndexPath(item: index, section: 0)
+            list.scrollToItems(at: [path], scrollPosition: .top)
+            panel.drop.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertTrue(list.indexPathsForVisibleItems().contains(path))
+            panel.isGrid.toggle()
+            panel.present(shelf.entries, on: screen, at: screen.visibleFrame.midY, edge: .right)
+            panel.drop.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(30))
+            let visible = list.indexPathsForVisibleItems()
+            XCTAssertTrue(visible.contains(path), "Missing \(index), showing \(visible.map(\.item).sorted())")
+            for item in visible {
+                let cell = try XCTUnwrap(list.item(at: item))
+                let expected = files[item.item]
+                let labels = cell.view.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                XCTAssertTrue(labels.contains { $0.stringValue == expected.lastPathComponent })
+                XCTAssertEqual(cell.view.toolTip, expected.path)
+                let icons = cell.view.subviews.compactMap { $0 as? FileIcon }
+                XCTAssertEqual(icons.count, 1)
+                XCTAssertEqual(icons.first?.frame.width, panel.isGrid ? 54 : 26)
+                XCTAssertTrue(labels.allSatisfy { cell.view.bounds.contains($0.frame) })
+            }
+        }
+    }
+
     @MainActor func testViewsAndOutgoingFiles() throws {
         let (screen, dir, urls) = try fixture()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -444,5 +485,42 @@ final class InterfaceTests: XCTestCase {
         XCTAssertFalse(sides[0].panel.isVisible)
         XCTAssertTrue(sides[1].panel.isVisible)
         XCTAssertNil(EdgeShelf.nearest(in: [], to: .zero))
+    }
+
+    @MainActor func testBallFollowsEachUpdateWithoutMovingTheReceiver() throws {
+        let (screen, dir, urls) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for edge in [Edge.left, .right] {
+            let band = try XCTUnwrap(edge.activationBands(screen: screen.frame,
+                                                          visible: screen.visibleFrame, others: []).first)
+            let side = EdgeShelf(screen: screen, edge: edge, band: band)
+            side.panel.alphaValue = 0
+            side.panel.ignoresMouseEvents = true
+            let drop = try XCTUnwrap(side.panel.contentView as? DropSurface)
+            let sender = SimulatedDrop()
+            defer { side.retire(); sender.draggingPasteboard.releaseGlobally() }
+            try sender.peer.run("offer", urls: [urls[0]])
+            sender.draggingDestinationWindow = side.panel
+            side.arm()
+            sender.draggingLocation = side.panel.convertPoint(fromScreen: NSPoint(x: band.midX, y: band.midY))
+            XCTAssertEqual(drop.draggingEntered(sender), .copy)
+            let target = side.panel.frame
+            XCTAssertEqual(target, edge.receiver(in: band))
+            XCTAssertTrue(side.bubblePanel.ignoresMouseEvents)
+            let center = side.bubblePanel.frame.midY
+            for dy in [12, 45, -14, 49, -28, 0] {
+                let location = NSPoint(x: band.midX, y: band.midY + CGFloat(dy))
+                sender.draggingLocation = side.panel.convertPoint(fromScreen: location)
+                XCTAssertEqual(drop.draggingUpdated(sender), .copy)
+                XCTAssertEqual(side.panel.frame, target)
+                XCTAssertEqual(side.bubblePanel.frame.midY, center + CGFloat(dy), accuracy: 1)
+            }
+            drop.draggingExited(sender)
+            XCTAssertFalse(side.receiving)
+            XCTAssertFalse(side.bubblePanel.isVisible)
+            XCTAssertEqual(side.panel.frame, band)
+            side.disarm()
+            XCTAssertFalse(side.panel.isVisible)
+        }
     }
 }
